@@ -69,6 +69,7 @@ class Store:
                 notes=[dict(r) for r in c.execute("SELECT * FROM notes ORDER BY updated DESC,rowid DESC")],
                 messages=[dict(r) for r in c.execute("SELECT * FROM messages ORDER BY id DESC LIMIT 200")][::-1],
                 avatar_position=self.avatar_position(c),
+                avatar_size=self.avatar_size(c),
                 message_count=c.execute("SELECT count(*) FROM messages").fetchone()[0],
                 draft=(c.execute("SELECT value FROM settings WHERE key='draft'").fetchone() or [""])[0],
                 uncertain=c.execute("SELECT count(*) FROM requests WHERE state='unknown'").fetchone()[0],
@@ -87,6 +88,17 @@ class Store:
         with self.db() as c:
             c.execute("INSERT INTO settings VALUES('avatar_position',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(v),))
         return v
+
+    def avatar_size(self,c):
+        row=c.execute("SELECT value FROM settings WHERE key='avatar_size'").fetchone()
+        return row[0] if row and row[0] in ("small","normal","large") else "normal"
+
+    def save_avatar_size(self,data):
+        size=data.get("size")
+        if size not in ("small","normal","large"):raise InputError("Неверный размер аватара.")
+        with self.db() as c:
+            c.execute("INSERT INTO settings VALUES('avatar_size',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(size,))
+        return {"size":size}
 
     def savedraft(self, text):
         text = field(text, 12000, allow_empty=True)
@@ -319,6 +331,7 @@ def make_handler(app):
                         "/api/delete":lambda:app.store.delete_note(field(obj.get("id"),80)),
                         "/api/draft":lambda:app.store.savedraft(obj.get("text")),
                         "/api/avatar-position":lambda:app.store.save_avatar_position(obj),
+                        "/api/avatar-size":lambda:app.store.save_avatar_size(obj),
                         "/api/desktop/show":lambda:app.desktop.show(self.server.server_port),
                         "/api/desktop/hide":app.desktop.hide,
                         "/api/connect":lambda:app.connect(obj.get("key")),

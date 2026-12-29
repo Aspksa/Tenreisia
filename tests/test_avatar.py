@@ -17,6 +17,17 @@ class AvatarTests(unittest.TestCase):
                 with self.assertRaises(server.InputError):store.save_avatar_position(position)
             self.assertEqual(store.state()["avatar_position"],{"x":0.23,"y":0.7})
 
+    def test_avatar_size_shared_with_desktop(self):
+        with tempfile.TemporaryDirectory() as d:
+            data=Path(d);store=server.Store(data/"tenreisia.sqlite3")
+            self.assertEqual(store.state()["avatar_size"],"normal")
+            store.save_avatar_size({"size":"large"})
+            self.assertEqual(desktop_avatar.read_size(data),"large")
+            desktop_avatar.write_size(data,"small")
+            self.assertEqual(store.state()["avatar_size"],"small")
+            with self.assertRaises(server.InputError):store.save_avatar_size({"size":"invalid"})
+            self.assertEqual(store.state()["avatar_size"],"small")
+
     def test_multimonitor_native_position(self):
         bounds=(-1920,-200,1920,1080)
         self.assertEqual(desktop_avatar.clamp_position(-5000,-1000,bounds),(-2115,-395))
