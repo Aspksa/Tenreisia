@@ -1,0 +1,299 @@
+"""Tenreisia local web application. Python 3.10+, no third-party packages."""
+import argparse
+import contextlib
+import datetime
+import json
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+import threading
+import urllib.error
+import urllib.request
+import uuid
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = Path(__file__).resolve().parent
+API = "https://foundation-models.api.cloud.ru/v1"
+CATEGORIES = ("Знания", "Воспоминания", "Навыки", "Проекты", "Идеи", "Личные")
+PERSONA = ("Ты Тэнрейсия, виртуальная помощница с характером гордой, умной, "
+           "изящной и находчивой императрицы. Общайся естественно по-русски, "
+           "называй собеседника «хозяин» когда уместно. Помогай по существу, "
+           "не придумывай факты и честно объясняй ограничения. Образ вымышленный.")
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+class InputError(Exception):
+    pass
+
+class Store:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.db() as c:
+            c.execute("PRAGMA journal_mode=WAL")
+            c.executescript("""
+            CREATE TABLE IF NOT EXISTS notes(
+                id TEXT PRIMARY KEY, category TEXT NOT NULL, title TEXT NOT NULL,
+                body TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS messages(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT NOT NULL,
+                content TEXT NOT NULL, model TEXT NOT NULL, created TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS requests(
+                id TEXT PRIMARY KEY, prompt TEXT NOT NULL, model TEXT NOT NULL,
+                state TEXT NOT NULL, answer TEXT, created TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            """)
+            c.execute("UPDATE requests SET state='unknown' WHERE state='pending'")
+
+    @contextlib.contextmanager
+    def db(self):
+        c = sqlite3.connect(self.path, timeout=10)
+        c.row_factory = sqlite3.Row
+        try:
+            with c:
+                yield c
+        finally:
+            c.close()
+
+    def state(self):
+        with self.db() as c:
+            return dict(
+                notes=[dict(r) for r in c.execute("SELECT * FROM notes ORDER BY updated DESC,rowid DESC")],
+                messages=[dict(r) for r in c.execute("SELECT * FROM messages ORDER BY id DESC LIMIT 200")][::-1],
+                message_count=c.execute("SELECT count(*) FROM messages").fetchone()[0],
+                draft=(c.execute("SELECT value FROM settings WHERE key='draft'").fetchone() or [""])[0],
+                uncertain=c.execute("SELECT count(*) FROM requests WHERE state='unknown'").fetchone()[0],
+                categories=list(CATEGORIES))
+
+    def savedraft(self, text):
+        text = field(text, 12000, allow_empty=True)
+        with self.db() as c:
+            c.execute("INSERT INTO settings VALUES('draft',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(text,))
+        return {"ok":True}
+
+    def save_note(self, data):
+        title=field(data.get("title"),160)
+        body=field(data.get("body",""),40000,allow_empty=True)
+        category=data.get("category")
+        if category not in CATEGORIES: raise InputError("Выбери раздел.")
+        ident=data.get("id")
+        stamp=now()
+        with self.db() as c:
+            if ident:
+                if c.execute("UPDATE notes SET category=?,title=?,body=?,updated=? WHERE id=?",
+                             (category,title,body,stamp,ident)).rowcount != 1:
+                    raise InputError("Запись не найдена.")
+            else:
+                ident=str(uuid.uuid4())
+                c.execute("INSERT INTO notes VALUES(?,?,?,?,?,?)",(ident,category,title,body,stamp,stamp))
+        return {"id":ident}
+
+    def delete_note(self, ident):
+        with self.db() as c:
+            if c.execute("DELETE FROM notes WHERE id=?",(ident,)).rowcount != 1:
+                raise InputError("Запись не найдена.")
+        return {"ok":True}
+
+    def preview(self, model, prompt):
+        with self.db() as c:
+            rows=c.execute("SELECT role,content FROM messages WHERE model=? ORDER BY id DESC LIMIT 8",(model,)).fetchall()
+        pairs=[dict(r) for r in rows][::-1]
+        while pairs and sum(len(r["content"]) for r in pairs)>18000:
+            pairs=pairs[2:]
+        return [{"role":"system","content":PERSONA},*pairs,{"role":"user","content":prompt}]
+
+def field(value, limit, allow_empty=False):
+    if not isinstance(value,str) or len(value)>limit or (not allow_empty and not value.strip()):
+        raise InputError("Проверь длину и содержимое поля.")
+    return value if allow_empty else value.strip()
+
+def cloud_request(key,path,body=None):
+    raw=json.dumps(body,ensure_ascii=False).encode() if body is not None else None
+    req=urllib.request.Request(API+path, data=raw, headers={"Authorization":"Bearer "+key,
+        "Content-Type":"application/json","Accept":"application/json"})
+    # No redirects to another endpoint carrying credentials.
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs): return None
+    with urllib.request.build_opener(NoRedirect).open(req, timeout=60) as response:
+        payload=response.read(5_000_001)
+        if len(payload)>5_000_000: raise ValueError("Too large")
+        return json.loads(payload)
+
+class App:
+    def __init__(self, path, provider=cloud_request):
+        self.store=Store(path)
+        self.provider=provider
+        self.key=""
+        self.models={}
+        self.pending={}
+        self.lock=threading.RLock()
+        self.token=secrets.token_urlsafe(32)
+
+    def connect(self,key):
+        key=field(key,4096)
+        try:
+            data=self.provider(key,"/models")["data"]
+            models={}
+            for m in data:
+                if not isinstance(m,dict) or not isinstance(m.get("id"),str): continue
+                methods=m.get("supported_endpoints") or m.get("endpoints")
+                if isinstance(methods,list) and methods and not any("chat/completions" in str(x) for x in methods): continue
+                # Unknown pricing is never presented as free.
+                models[m["id"]]={"id":m["id"]}
+            if not models: raise ValueError("No models")
+        except Exception:
+            raise InputError("Не удалось получить каталог Cloud.ru. Проверь ключ, сеть и доступ.")
+        with self.lock:
+            self.key=key
+            self.models=models
+            self.pending.clear()
+        return self.cloud_state()
+
+    def cloud_state(self):
+        with self.lock:
+            return {"connected":bool(self.key),"models":list(self.models.values())}
+
+    def disconnect(self):
+        with self.lock:
+            self.key=""
+            self.models={}
+            self.pending.clear()
+        return self.cloud_state()
+
+    def preview(self,data):
+        prompt=field(data.get("text"),12000)
+        model=field(data.get("model"),512)
+        with self.lock:
+            if not self.key or model not in self.models: raise InputError("Сначала подключи модель.")
+            messages=self.store.preview(model,prompt)
+            token=secrets.token_urlsafe(24)
+            # Exact preview; for a second attempt issue a new token.
+            self.pending={token:(model,prompt,messages,self.key)}
+        return {"token":token,"model":model,"messages":messages,"max_tokens":1500}
+
+    def send(self,data):
+        ident=field(data.get("request_id"),80)
+        with self.lock:
+            with self.store.db() as c:
+                old=c.execute("SELECT state,answer FROM requests WHERE id=?",(ident,)).fetchone()
+                if old: return dict(old)
+                if data.get("approved") is not True: raise InputError("Нужно подтвердить отправку.")
+                item=self.pending.pop(data.get("token",""),None)
+                if item is None: raise InputError("Предпросмотр устарел. Открой его снова.")
+                model,prompt,messages,key=item
+                c.execute("INSERT INTO requests VALUES(?,?,?,?,?,?)",(ident,prompt,model,"pending",None,now()))
+        try:
+            answer=self.provider(key,"/chat/completions",{"model":model,"messages":messages,
+                "max_tokens":1500,"stream":False})["choices"][0]["message"]["content"]
+            if not isinstance(answer,str) or not answer.strip(): raise ValueError("No reply")
+        except Exception:
+            with self.store.db() as c:
+                c.execute("UPDATE requests SET state='unknown' WHERE id=?",(ident,))
+            return {"state":"unknown","answer":None}
+        with self.store.db() as c:
+            c.executemany("INSERT INTO messages(role,content,model,created) VALUES(?,?,?,?)",
+                          [("user",prompt,model,now()),("assistant",answer,model,now())])
+            c.execute("UPDATE requests SET state='done',answer=? WHERE id=?",(answer,ident))
+            c.execute("UPDATE settings SET value='' WHERE key='draft' AND value=?",(prompt,))
+        return {"state":"done","answer":answer}
+
+def make_handler(app):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args): pass
+        def respond(self,status,payload,content_type="application/json; charset=utf-8"):
+            if not isinstance(payload,bytes): payload=json.dumps(payload,ensure_ascii=False).encode()
+            self.send_response(status)
+            self.send_header("Content-Type",content_type)
+            self.send_header("Content-Length",str(len(payload)))
+            self.send_header("Cache-Control","no-store")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.send_header("Referrer-Policy","no-referrer")
+            self.send_header("X-Frame-Options","DENY")
+            self.send_header("Content-Security-Policy","default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+            self.end_headers(); self.wfile.write(payload)
+
+        def allowed(self):
+            expected="127.0.0.1:"+str(self.server.server_port)
+            return self.headers.get("Host")==expected and self.headers.get("Origin") in (None,"http://"+expected)
+
+        def api_ok(self):
+            return self.allowed() and secrets.compare_digest(self.headers.get("X-Tenreisia",""),app.token)
+
+        def do_GET(self):
+            if not self.allowed(): return self.respond(403,{"error":"Недопустимый адрес."})
+            route=self.path.split("?")[0]
+            if route=="/":
+                body=(ROOT/"web/index.html").read_text(encoding="utf-8").replace("{{TOKEN}}",app.token)
+                return self.respond(200,body.encode(),"text/html; charset=utf-8")
+            static={"/style.css":("style.css","text/css; charset=utf-8"),
+                    "/app.js":("app.js","text/javascript; charset=utf-8")}
+            if route in static:
+                f,ct=static[route]; return self.respond(200,(ROOT/"web"/f).read_bytes(),ct)
+            if not self.api_ok(): return self.respond(403,{"error":"Нет доступа."})
+            if route=="/api/state": return self.respond(200,{**app.store.state(),"cloud":app.cloud_state()})
+            return self.respond(404,{"error":"Не найдено."})
+
+        def do_POST(self):
+            if not self.api_ok(): return self.respond(403,{"error":"Нет доступа."})
+            try:
+                length=int(self.headers.get("Content-Length",0))
+                if not 0<length<=250000: raise InputError("Недопустимый размер запроса.")
+                obj=json.loads(self.rfile.read(length))
+                if not isinstance(obj,dict): raise InputError("Неверный формат.")
+                routes={"/api/note":lambda:app.store.save_note(obj),
+                        "/api/delete":lambda:app.store.delete_note(field(obj.get("id"),80)),
+                        "/api/draft":lambda:app.store.savedraft(obj.get("text")),
+                        "/api/connect":lambda:app.connect(obj.get("key")),
+                        "/api/disconnect":app.disconnect,
+                        "/api/preview":lambda:app.preview(obj),
+                        "/api/send":lambda:app.send(obj)}
+                fun=routes.get(self.path)
+                if fun is None: return self.respond(404,{"error":"Не найдено."})
+                return self.respond(200,fun())
+            except (InputError,ValueError,TypeError) as e:
+                return self.respond(400,{"error":str(e) if isinstance(e,InputError) else "Неверные данные."})
+            except Exception:
+                return self.respond(500,{"error":"Внутренняя ошибка. Данные не отправляются повторно."})
+    return Handler
+
+@contextlib.contextmanager
+def process_lock(path):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    file=open(path,"a+b")
+    try:
+        if os.name=="nt":
+            import msvcrt
+            file.seek(0)
+            if not file.read(1): file.write(b"0"); file.flush()
+            file.seek(0); msvcrt.locking(file.fileno(),msvcrt.LK_NBLCK,1)
+        else:
+            import fcntl
+            fcntl.flock(file.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except OSError:
+        file.close()
+        raise RuntimeError("Tenreisia is already running. Check the browser or close the first window.")
+    try:
+        yield
+    finally:
+        file.close()
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--port",type=int,default=0)
+    parser.add_argument("--no-browser",action="store_true")
+    parser.add_argument("--data",type=Path,default=ROOT/"data")
+    args=parser.parse_args()
+    with process_lock(args.data/"instance.lock"):
+        app=App(args.data/"tenreisia.sqlite3")
+        with ThreadingHTTPServer(("127.0.0.1",args.port),make_handler(app)) as server:
+            url=f"http://127.0.0.1:{server.server_port}"
+            print("Tenreisia: "+url,flush=True)
+            if not args.no_browser: threading.Timer(0.3,lambda:webbrowser.open(url)).start()
+            try: server.serve_forever()
+            except KeyboardInterrupt: pass
+
+if __name__=="__main__":
+    main()
