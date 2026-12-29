@@ -18,6 +18,8 @@ import urllib.request
 import uuid
 import webbrowser
 import avatar_preferences
+import chat_preferences
+import chat_stream
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parent
@@ -81,6 +83,9 @@ class Store:
                 messages=[dict(r) for r in c.execute("SELECT * FROM messages ORDER BY id DESC LIMIT 200")][::-1],
                 avatar_position=self.avatar_position(c),
                 chat_geometry=self.chat_geometry(c),
+                chat_view=self.read_chat_setting(c,"chat_view",chat_preferences.view,chat_preferences.DEFAULT_VIEW),
+                chat_reading=self.read_chat_setting(c,"chat_reading",chat_preferences.reading,chat_preferences.DEFAULT_READING),
+                latest_request=self.latest_request(c),
                 avatar_size=self.avatar_size(c),
                 avatar_preferences=avatar_preferences.read_connection(c),
                 avatar_sizes=list(avatar_preferences.SIZES),
@@ -89,6 +94,28 @@ class Store:
                 draft=(c.execute("SELECT value FROM settings WHERE key='draft'").fetchone() or [""])[0],
                 uncertain=c.execute("SELECT count(*) FROM requests WHERE state='unknown'").fetchone()[0],
                 categories=list(CATEGORIES))
+
+    def read_chat_setting(self,c,key,validator,default):
+        row=c.execute("SELECT value FROM settings WHERE key=?",(key,)).fetchone()
+        try:return validator(json.loads(row[0])) if row else dict(default)
+        except (ValueError,TypeError):return dict(default)
+
+    def save_chat_setting(self,key,data,validator):
+        try:value=validator(data)
+        except ValueError as exc:raise InputError(str(exc)) from exc
+        with self.db() as c:
+            c.execute("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(key,json.dumps(value)))
+        return value
+
+    def latest_request(self,c):
+        row=c.execute("SELECT id,prompt,model,state,answer,created FROM requests ORDER BY (state='pending') DESC,rowid DESC LIMIT 1").fetchone()
+        # Completed replies are already in messages; only pending or incomplete data need recovery.
+        return dict(row) if row and row["state"]!="done" else None
+
+    def request_status(self,ident):
+        with self.db() as c:
+            row=c.execute("SELECT id,prompt,model,state,answer,created FROM requests WHERE id=?",(ident,)).fetchone()
+        return dict(row) if row else {"id":ident,"state":"missing"}
 
     def chat_geometry(self,c):
         row=c.execute("SELECT value FROM settings WHERE key='chat_geometry'").fetchone()
@@ -247,15 +274,68 @@ class DesktopCompanion:
             return self.status()
 
 class App:
-    def __init__(self, path, provider=cloud_request):
+    def __init__(self, path, provider=cloud_request, stream_provider=None):
         self.store=Store(path)
         self.desktop=DesktopCompanion(Path(path).parent)
         self.provider=provider
+        self.stream_provider=stream_provider or (chat_stream.cloud_stream if provider is cloud_request else self._test_stream_adapter)
         self.key=""
         self.models={}
         self.pending={}
         self.lock=threading.RLock()
         self.token=secrets.token_urlsafe(32)
+
+    def _test_stream_adapter(self,key,body):
+        # Dependency-injected test providers can return a complete JSON answer.
+        # The production default always uses the SSE parser.
+        result=self.provider(key,"/chat/completions",body)
+        yield result["choices"][0]["message"]["content"]
+
+    def stream_status(self,data):
+        return self.store.request_status(field(data.get("request_id"),80))
+
+    def start_stream(self,data):
+        ident=field(data.get("request_id"),80)
+        if data.get("send_action") is not True:raise InputError("Отправка требует явного действия.")
+        prompt=field(data.get("text"),12000);model=field(data.get("model"),512)
+        with self.lock:
+            with self.store.db() as c:
+                existing=c.execute("SELECT id,prompt,model,state,answer,created FROM requests WHERE id=?",(ident,)).fetchone()
+                if existing:return dict(existing)
+                if c.execute("SELECT 1 FROM requests WHERE state='pending' LIMIT 1").fetchone():
+                    raise InputError("Другой запрос уже выполняется. Дождись его завершения.")
+                if not self.key or model not in self.models:raise InputError("Сначала выбери модель в настройках.")
+                messages=self.store.preview(model,prompt);key=self.key
+                c.execute("INSERT INTO requests VALUES(?,?,?,?,?,?)",(ident,prompt,model,"pending","",now()))
+            # The worker is independent of the browser request or tab lifetime.
+            try:threading.Thread(target=self._stream_worker,args=(ident,model,prompt,messages,key),daemon=True).start()
+            except Exception:
+                with self.store.db() as c:c.execute("UPDATE requests SET state='unknown' WHERE id=?",(ident,))
+        return self.store.request_status(ident)
+
+    def _stream_worker(self,ident,model,prompt,messages,key):
+        answer=""
+        try:
+            for chunk in self.stream_provider(key,{"model":model,"messages":messages,"max_tokens":1500,"stream":True}):
+                if not isinstance(chunk,str):raise ValueError("Invalid text")
+                if not chunk:continue
+                answer+=chunk
+                if len(answer)>200000:raise ValueError("Reply too large")
+                # Persist even a final short fragment before a long provider pause.
+                with self.store.db() as c:c.execute("UPDATE requests SET answer=? WHERE id=? AND state='pending'",(answer,ident))
+            if not answer.strip():raise ValueError("No reply")
+            self._save_completed(ident,model,prompt,answer)
+        except Exception:
+            # Unknown or interrupted response stays recoverable but never enters model history.
+            with self.store.db() as c:
+                c.execute("UPDATE requests SET state='unknown',answer=? WHERE id=? AND state='pending'",(answer[:200000],ident))
+
+    def _save_completed(self,ident,model,prompt,answer):
+        with self.store.db() as c:
+            claimed=c.execute("UPDATE requests SET state='done',answer=? WHERE id=? AND state='pending'",(answer,ident))
+            if claimed.rowcount!=1:return
+            c.executemany("INSERT INTO messages(role,content,model,created) VALUES(?,?,?,?)",[("user",prompt,model,now()),("assistant",answer,model,now())])
+            c.execute("UPDATE settings SET value='' WHERE key='draft' AND value=?",(prompt,))
 
     def connect(self,key):
         key=field(key,4096)
@@ -313,6 +393,7 @@ class App:
             with self.store.db() as c:
                 old=c.execute("SELECT state,answer FROM requests WHERE id=?",(ident,)).fetchone()
                 if old: return dict(old)
+                if c.execute("SELECT 1 FROM requests WHERE state='pending' LIMIT 1").fetchone():raise InputError("Другой запрос уже выполняется.")
                 if data.get("approved") is not True: raise InputError("Нужно подтвердить отправку.")
                 item=self.pending.pop(data.get("token",""),None)
                 if item is None: raise InputError("Предпросмотр устарел. Открой его снова.")
@@ -330,6 +411,7 @@ class App:
             with self.store.db() as c:
                 old=c.execute("SELECT state,answer FROM requests WHERE id=?",(ident,)).fetchone()
                 if old:return dict(old)
+                if c.execute("SELECT 1 FROM requests WHERE state='pending' LIMIT 1").fetchone():raise InputError("Другой запрос уже выполняется.")
                 if not self.key or model not in self.models:raise InputError("Сначала выбери модель в настройках.")
                 # Reuse the same bounded context, never notes or different-model history.
                 messages=self.store.preview(model,prompt)
@@ -346,11 +428,7 @@ class App:
             with self.store.db() as c:
                 c.execute("UPDATE requests SET state='unknown' WHERE id=?",(ident,))
             return {"state":"unknown","answer":None}
-        with self.store.db() as c:
-            c.executemany("INSERT INTO messages(role,content,model,created) VALUES(?,?,?,?)",
-                          [("user",prompt,model,now()),("assistant",answer,model,now())])
-            c.execute("UPDATE requests SET state='done',answer=? WHERE id=?",(answer,ident))
-            c.execute("UPDATE settings SET value='' WHERE key='draft' AND value=?",(prompt,))
+        self._save_completed(ident,model,prompt,answer)
         return {"state":"done","answer":answer}
 
 def make_handler(app):
@@ -406,6 +484,10 @@ def make_handler(app):
                         "/api/chat-geometry":lambda:app.store.save_chat_geometry(obj),
                         "/api/chat-model":lambda:app.select_model(obj),
                         "/api/send-direct":lambda:app.send_direct(obj),
+                        "/api/start-stream":lambda:app.start_stream(obj),
+                        "/api/request-status":lambda:app.stream_status(obj),
+                        "/api/chat-view":lambda:app.store.save_chat_setting("chat_view",obj,chat_preferences.view),
+                        "/api/chat-reading":lambda:app.store.save_chat_setting("chat_reading",obj,chat_preferences.reading),
                         "/api/avatar-size":lambda:app.store.save_avatar_size(obj),
                         "/api/avatar-preferences":lambda:app.store.save_avatar_preferences(obj),
                         "/api/desktop/show":lambda:app.desktop.show(self.server.server_port),
