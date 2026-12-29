@@ -1,6 +1,7 @@
 """Optional Windows desktop companion. Uses standard Tkinter, no installation."""
 from pathlib import Path
 import argparse
+import contextlib
 import json
 import os
 import sqlite3
@@ -44,7 +45,7 @@ def read_size(data):
     db=Path(data)/"tenreisia.sqlite3"
     if not db.is_file():return "normal"
     try:
-        with sqlite3.connect(db,timeout=2) as c:
+        with contextlib.closing(sqlite3.connect(db,timeout=2)) as c:
             row=c.execute("SELECT value FROM settings WHERE key='avatar_size'").fetchone()
             return row[0] if row and row[0] in SIZES else "normal"
     except sqlite3.Error:return "normal"
@@ -52,8 +53,9 @@ def read_size(data):
 def write_size(data,value):
     if value not in SIZES:raise ValueError("Invalid size")
     db=Path(data)/"tenreisia.sqlite3"
-    with sqlite3.connect(db,timeout=2) as c:
-        c.execute("INSERT INTO settings VALUES('avatar_size',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(value,))
+    with contextlib.closing(sqlite3.connect(db,timeout=2)) as c:
+        with c:
+            c.execute("INSERT INTO settings VALUES('avatar_size',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(value,))
 
 def main():
     parser=argparse.ArgumentParser()
