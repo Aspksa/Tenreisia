@@ -20,11 +20,11 @@ with tempfile.TemporaryDirectory() as tmp:
                     pose=f"pose-{n:02}"
                     p.locator(f'.pose-card[data-pose="{pose}"]').click()
                     expect(p.locator("#open-chat .portrait-main")).to_have_attribute("src",f"/poses/{pose}.png")
-                    p.wait_for_function("document.querySelector('#open-chat .portrait-main').naturalWidth===1254")
+                    p.wait_for_function("() => document.querySelector('#open-chat .portrait-main').naturalWidth===1254")
                 expect(p.locator(".pose-card[aria-pressed=true]")).to_have_count(1)
                 p.locator("#avatar-quality").select_option("balanced")
                 expect(p.locator("#open-chat .portrait-main")).to_have_attribute("src","/poses/pose-10-balanced.webp")
-                p.wait_for_function("document.querySelector('#open-chat .portrait-main').naturalWidth===440")
+                p.wait_for_function("() => document.querySelector('#open-chat .portrait-main').naturalWidth===440")
                 expect(p.locator("#avatar-save-state")).to_have_text("Сохранено локально")
                 p.reload()
                 expect(p.locator("#open-chat .portrait-main")).to_have_attribute("src","/poses/pose-10-balanced.webp")
