@@ -46,6 +46,38 @@ async function refresh(first=false){state=await api("state");if(first)$("draft")
   if(state.uncertain)$("chat-warning").textContent="Есть запросы с неизвестным результатом. Автоповтор отключён.";
 }
 function openNote(n){editing=n?.id||null;$("note-heading").textContent=n?"Редактировать запись":"Новая запись";$("note-title").value=n?.title||"";$("note-body").value=n?.body||"";$("note-error").textContent="";$("note-category").replaceChildren(...state.categories.map(c=>{const o=el("option","",c);o.value=c;return o;}));$("note-category").value=n?.category||section||state.categories[0];$("delete-note").hidden=!n;$("note-dialog").showModal();$("note-title").focus();}
+const mobile=window.matchMedia("(max-width:670px)");
+function adjustChat(){
+  const open=!$("chat-panel").hidden;const modal=open&&mobile.matches;
+  document.body.classList.toggle("mobile-chat-open",modal);
+  for(const node of document.querySelectorAll(".top,.nav,.workspace"))node.inert=modal;
+}
+function toggleChat(open){
+  $("chat-panel").hidden=!open;$("empress-panel").hidden=open;$("open-chat").setAttribute("aria-expanded",String(open));
+  adjustChat();
+  if(open){
+    $("close-chat").focus({preventScroll:true});
+    $("messages").scrollTop=$("messages").scrollHeight;
+  }else{
+    $("open-chat").focus({preventScroll:true});
+  }
+}
+$("open-chat").onclick=()=>toggleChat(true);
+$("close-chat").onclick=()=>toggleChat(false);
+$("portrait-close").onclick=()=>toggleChat(false);
+mobile.addEventListener("change",adjustChat);
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&!$("chat-panel").hidden&&!document.querySelector("dialog[open]")){
+    event.preventDefault();toggleChat(false);
+  }
+  if(event.key==="Tab"&&mobile.matches&&!$("chat-panel").hidden&&!document.querySelector("dialog[open]")){
+    const focusable=[...$("chat-panel").querySelectorAll("button:not(:disabled),select:not(:disabled),textarea:not(:disabled)")].filter(e=>e.getClientRects().length);
+    if(focusable.length){const first=focusable[0],last=focusable.at(-1);
+      if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
+      else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+    }
+  }
+});
 function openSettings(){$("api-key").value="";$("cloud-error").textContent="";$("cloud-dialog").showModal();}
 function saveDraft(){const v=$("draft").value;draftQueue=draftQueue.catch(()=>{}).then(async()=>{await api("draft",{text:v});$("draft-state").textContent="Сохранено локально";}).catch(()=>{$("draft-state").textContent="Не сохранено — проверь запуск";});return draftQueue;}
 $("draft").addEventListener("input",()=>{$("draft-state").textContent="Сохранение…";saveDraft();});

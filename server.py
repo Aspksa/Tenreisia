@@ -229,7 +229,8 @@ def make_handler(app):
                 body=(ROOT/"web/index.html").read_text(encoding="utf-8").replace("{{TOKEN}}",app.token)
                 return self.respond(200,body.encode(),"text/html; charset=utf-8")
             static={"/style.css":("style.css","text/css; charset=utf-8"),
-                    "/app.js":("app.js","text/javascript; charset=utf-8")}
+                    "/app.js":("app.js","text/javascript; charset=utf-8"),
+                    "/empress.webp":("empress.webp","image/webp")}
             if route in static:
                 f,ct=static[route]; return self.respond(200,(ROOT/"web"/f).read_bytes(),ct)
             if not self.api_ok(): return self.respond(403,{"error":"Нет доступа."})
