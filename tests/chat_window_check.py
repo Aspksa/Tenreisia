@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory() as temp:
                 p.reload();expect(chat).to_be_visible()
                 expect(p.locator("#cloud-status")).to_have_attribute("aria-label","Модель выбрана")
                 p.locator("#chat-settings").click();expect(p.locator("#model")).to_have_value("other-model")
-                p.locator("#reset-chat-window").click()
+                p.locator("#settings-tab-window").click();p.locator("#reset-chat-window").click()
                 p.locator("#cloud-dialog [data-close='cloud-dialog']").last.click()
                 p.wait_for_function("()=>fetch('/api/state',{headers:{'X-Tenreisia':document.querySelector('meta[name=tenreisia-token]').content}}).then(r=>r.json()).then(d=>d.chat_geometry.width===866)")
                 assert same(initial,chat.bounding_box()),(initial,chat.bounding_box())

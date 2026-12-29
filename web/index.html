@@ -8,7 +8,7 @@
 <div class="intro"><div class="eyebrow"><span class="line"></span> ТВОЯ БАЗА ЗНАНИЙ</div><h1 id="workspace-title">Пространство знаний</h1><p>Храни важное. Возвращайся к идеям. Создавай собственную историю.</p></div>
 <div class="stats"><div><span>Заметки</span><strong id="noteCount">0</strong><small>в локальной базе</small></div><div><span>Разделы</span><strong id="categoryCount">6</strong><small>для твоих знаний</small></div><div><span>Диалог</span><strong id="messageCount">0</strong><small>сохранённых сообщений</small></div></div>
 <div class="collection"><div class="collection-top"><div><h2 id="list-title">Записи</h2><p id="list-label">Все разделы</p></div><button class="primary" id="new-note">＋ Запись</button></div><label class="search"><span>⌕</span><input id="search" placeholder="Поиск по названию и тексту" aria-label="Поиск"></label><div id="notes" class="notes"></div></div>
-<footer>Tenreisia <span>·</span> v1.0 <span>·</span> Локальная веб-версия</footer></section>
+<footer>Tenreisia <span>·</span> v1.1 <span>·</span> Локальная веб-версия</footer></section>
 <aside class="empress-panel" id="empress-panel" aria-label="Тэнрейсия">
 <button id="open-chat" class="empress-launch" aria-controls="chat-panel" aria-expanded="false" aria-label="Открыть чат с Тэнрейсией; правая кнопка — настройки" aria-haspopup="dialog">
 <div class="portrait-frame avatar-art"><div class="avatar-aura" aria-hidden="true"></div><div class="avatar-figure"><img class="portrait-main" src="/empress.webp" alt="Тэнрейсия — черноволосая императрица-лисица в золотом одеянии" draggable="false"><img class="hair-layer hair-left" src="/empress.webp" alt="" aria-hidden="true" draggable="false"><img class="hair-layer hair-right" src="/empress.webp" alt="" aria-hidden="true" draggable="false"></div><div class="avatar-particles" aria-hidden="true"></div><div class="avatar-petals" aria-hidden="true"></div><div class="avatar-shimmer" aria-hidden="true"></div><div class="avatar-pulse" aria-hidden="true"></div></div>
@@ -25,6 +25,7 @@
   <button id="close-chat" class="icon close-chat" aria-label="Закрыть чат" title="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
 </div>
 <div class="chat-stage">
+  <button id="exit-reading" class="reading-exit" hidden aria-label="Выйти из режима чтения" title="Выйти из режима чтения · Esc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
   <div class="chat-body" id="messages" role="region" aria-label="Переписка" tabindex="0">
     <div class="welcome"><img src="/empress.webp" alt="" class="welcome-portrait"><h3>Личное пространство</h3><p>Здесь будет наш разговор. Подключи модель Cloud.ru, чтобы начать общение.</p><button id="welcome-settings" class="secondary">Подключить модель</button></div>
   </div>
@@ -77,7 +78,12 @@
 <dialog id="note-dialog"><form id="note-form"><header><h2 id="note-heading">Новая запись</h2><button type="button" class="icon" data-close="note-dialog" aria-label="Закрыть">×</button></header><label>Раздел<select id="note-category"></select></label><label>Название<input id="note-title" maxlength="160" required placeholder="О чём эта запись?"></label><label>Текст<textarea id="note-body" rows="8" maxlength="40000" placeholder="Сохрани важное…"></textarea></label><div class="actions"><button type="button" id="delete-note" class="danger">Удалить</button><button type="submit" class="primary">Сохранить</button></div><p class="error" id="note-error" role="alert"></p></form></dialog>
 <dialog id="cloud-dialog" class="chat-settings" aria-labelledby="cloud-heading">
 <header><h2 id="cloud-heading">Настройки чата</h2><button class="icon" data-close="cloud-dialog" aria-label="Закрыть настройки">×</button></header>
-<section class="settings-section">
+<div class="chat-settings-tabs avatar-tabs" role="tablist" aria-label="Настройки чата">
+  <button type="button" id="settings-tab-model" role="tab" aria-selected="true" aria-controls="settings-model">Модель</button>
+  <button type="button" id="settings-tab-look" role="tab" aria-selected="false" aria-controls="settings-look" tabindex="-1">Оформление</button>
+  <button type="button" id="settings-tab-window" role="tab" aria-selected="false" aria-controls="settings-window" tabindex="-1">Окно</button>
+</div>
+<section class="settings-section" id="settings-model" role="tabpanel" aria-labelledby="settings-tab-model">
   <h3>Модель</h3>
   <div id="model-status" class="settings-note">Cloud.ru не подключён</div>
   <label for="model" class="sr-only">Модель Cloud.ru</label><select id="model" aria-label="Выбрать модель"><option value="">Не подключена</option></select>
@@ -92,19 +98,37 @@
   <p class="settings-note">Ключ только в памяти. Нажатие «Отправить» или Ctrl+Enter сразу передаёт запрос выбранной модели и ограниченную историю в Cloud.ru. Стоимость зависит от тарифа. Заметки остаются на ПК.</p>
   <p class="error" id="cloud-error" role="alert"></p>
 </section>
-<section class="settings-section">
-  <h3>Оформление</h3>
+<section class="settings-section" id="settings-look" role="tabpanel" aria-labelledby="settings-tab-look" hidden>
+  <div class="chat-preview" id="chat-preview" data-theme="graphite" aria-label="Предпросмотр оформления">
+    <div class="preview-head"><img src="/empress.webp" alt=""><span>Тэнрейсия</span><i></i></div>
+    <div class="preview-transcript">
+      <div class="preview-line"><span>◇</span> Сцена 1. Вечер</div>
+      <p class="preview-action">Она отложила книгу.</p>
+      <p class="preview-thought">Мысль: наконец-то тишина.</p>
+      <p class="preview-dialogue">— Поговорим, хозяин?</p>
+    </div>
+    <div class="preview-caption-text">Предпросмотр темы</div>
+  </div>
   <div class="chat-view-grid">
-    <label for="chat-theme">Тема<select id="chat-theme"><option value="graphite">Графит</option><option value="gold">Чёрное золото</option><option value="night">Императорская ночь</option></select></label>
+    <label for="chat-theme">Тема<select id="chat-theme"><option value="graphite">Графит</option><option value="gold">Чёрное золото</option><option value="night">Императорская ночь</option><option value="scarlet">Алый дворец</option><option value="jade">Лунный нефрит</option><option value="porcelain">Белый фарфор</option><option value="sapphire">Сапфировая ночь</option><option value="amethyst">Аметистовая империя</option><option value="obsidian">Обсидиан</option></select></label>
     <label for="chat-font">Размер текста<select id="chat-font"><option value="small">Меньше</option><option value="normal">Обычный</option><option value="large">Крупнее</option></select></label>
     <label for="chat-line-width">Ширина строки<select id="chat-line-width"><option value="narrow">Узкая</option><option value="normal">Обычная</option><option value="wide">Широкая</option></select></label>
+    <label for="chat-font-family">Шрифт общения<select id="chat-font-family"><option value="system">Современный</option><option value="serif">Классический</option><option value="book">Книжный</option></select></label>
+    <label for="chat-scene-font">Шрифт сцен<select id="chat-scene-font"><option value="system">Современный</option><option value="serif">Классический</option><option value="book">Книжный</option></select></label>
   </div>
-  <div class="chat-view-switches"><label><input id="chat-cinematic" type="checkbox" checked> Кинематографические сцены</label><label><input id="chat-animate" type="checkbox" checked> Мягкая анимация сообщений</label></div>
+  <div class="chat-view-switches"><label><input id="chat-cinematic" type="checkbox" checked> Кинематографические сцены</label><label><input id="chat-animate" type="checkbox" checked> Мягкая анимация</label><label><input id="chat-glow" type="checkbox" checked> Свечение нового ответа</label></div>
+  <details class="chat-style-profiles"><summary>Мои стили</summary>
+    <label for="chat-profile">Сохранённые стили</label><select id="chat-profile"><option value="">Выбрать стиль…</option></select>
+    <div class="profile-actions"><button type="button" id="chat-profile-load" class="secondary" disabled>Применить</button><button type="button" id="chat-profile-delete" class="secondary" disabled>Удалить</button></div>
+    <label for="chat-profile-name">Название</label><div class="profile-actions"><input id="chat-profile-name" maxlength="36" placeholder="Мой стиль"><button type="button" id="chat-profile-save" class="secondary">Сохранить</button></div>
+  </details>
+  <p id="chat-style-status" class="settings-note" role="status"></p>
 </section>
-<section class="settings-section">
+<section class="settings-section" id="settings-window" role="tabpanel" aria-labelledby="settings-tab-window" hidden>
   <h3>Окно</h3>
   <p class="settings-note">На компьютере потяни за шапку для перемещения или за правый нижний угол для изменения размера.</p>
   <button type="button" id="reset-chat-window" class="secondary">Вернуть стандартное положение и размер</button>
+  <button type="button" id="enter-reading" class="secondary">Режим чтения</button><p class="settings-note">Только текст, без шапки и поля ввода. Выйти можно по Esc или крестику.</p>
 </section>
 <div class="actions"><button type="button" class="primary" data-close="cloud-dialog">Готово</button></div>
 </dialog>

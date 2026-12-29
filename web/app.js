@@ -68,7 +68,9 @@ function renderRichText(content){
         isQuote=line=>/^>\s?/.test(line),isCode=line=>/^```/.test(line),
         isScene=line=>chatView.cinematic&&/^(?:#{1,4}\s+)?(?:Сцена|Глава|Часть)\s+\d+/i.test(line),
         isDialogue=line=>chatView.cinematic&&/^—\s*\S/.test(line),
-        isAction=line=>chatView.cinematic&&/^\*[^*]+\*$/.test(line.trim());
+        isThought=line=>chatView.cinematic&&/^\*?(?:Мысль|Мысли|Внутренний голос)\s*:/i.test(line.trim()),
+        isAction=line=>chatView.cinematic&&(/^\*[^*]+\*$/.test(line.trim())||/^Действие\s*:/i.test(line.trim())),
+        isDivider=line=>chatView.cinematic&&/^(?:-{3,}|\*{3,}|_{3,})$/.test(line.trim());
   while(i<lines.length){
     const line=lines[i];
     if(!line.trim()){i++;continue;}
@@ -78,6 +80,7 @@ function renderRichText(content){
         const pre=el("pre","message-code"),code=el("code","",lines.slice(i+1,closing).join("\n"));pre.append(code);box.append(pre);i=closing+1;continue;
       }
     }
+    if(isDivider(line)){const divider=el("div","scene-divider");divider.setAttribute("role","separator");divider.setAttribute("aria-label","Переход между сценами");box.append(divider);i++;continue;}
     if(isHeading(line)||isScene(line)){const h=el("h3","message-heading"+(isScene(line)?" scene-heading":""));formatInline(h,line.replace(/^#{1,4}\s+/,""));box.append(h);i++;continue;}
     if(isList(line)){
       const ordered=/^\s*\d+\.\s+/.test(line),list=el(ordered?"ol":"ul","message-list");
@@ -91,11 +94,11 @@ function renderRichText(content){
       const values=[];while(i<lines.length&&isQuote(lines[i]))values.push(lines[i++].replace(/^>\s?/,""));
       const quote=el("blockquote","message-quote");formatInline(quote,values.join("\n"));box.append(quote);continue;
     }
-    if(isDialogue(line)||isAction(line)){
-      const p=el("p",isDialogue(line)?"scene-dialogue":"scene-action");formatInline(p,line);box.append(p);i++;continue;
+    if(isDialogue(line)||isThought(line)||isAction(line)){
+      const p=el("p",isDialogue(line)?"scene-dialogue":isThought(line)?"scene-thought":"scene-action");formatInline(p,line);box.append(p);i++;continue;
     }
     const parts=[line];i++;
-    while(i<lines.length&&lines[i].trim()&&!isHeading(lines[i])&&!isList(lines[i])&&!isQuote(lines[i])&&!isCode(lines[i])&&!isScene(lines[i])&&!isDialogue(lines[i])&&!isAction(lines[i]))parts.push(lines[i++]);
+    while(i<lines.length&&lines[i].trim()&&!isHeading(lines[i])&&!isList(lines[i])&&!isQuote(lines[i])&&!isCode(lines[i])&&!isScene(lines[i])&&!isDialogue(lines[i])&&!isThought(lines[i])&&!isAction(lines[i])&&!isDivider(lines[i]))parts.push(lines[i++]);
     const p=el("p");formatInline(p,parts.join("\n"));box.append(p);
   }
   return box;
@@ -148,7 +151,7 @@ function renderMessages(){
     if(!state.cloud.connected||!modelId){const b=el("button","secondary",state.cloud.connected?"Выбрать модель":"Подключить модель");b.onclick=openSettings;w.append(b);}target.replaceChildren(w);
   }else{
     const timeline=el("div","message-timeline");let day="";
-    for(const m of state.messages){const next=formatDay(m);if(next&&next!==day){timeline.append(el("div","chat-day",next));day=next;}const node=messageArticle(m);if(chatView.animate&&knownMessages.size&&!knownMessages.has(m.id))node.classList.add("message-enter");timeline.append(node);}
+    for(const m of state.messages){const next=formatDay(m);if(next&&next!==day){timeline.append(el("div","chat-day",next));day=next;}const node=messageArticle(m);if((knownMessages.size||activeRequestId)&&!knownMessages.has(m.id)){if(chatView.animate)node.classList.add("message-enter");if(chatView.animate&&chatView.glow&&m.role==="assistant")node.classList.add("answer-glow");}timeline.append(node);}
     target.replaceChildren(timeline);
     if(visible){
       if(stay)target.scrollTop=target.scrollHeight;
@@ -162,34 +165,86 @@ function renderMessages(){
   knownMessages=new Set(state.messages.map(m=>m.id));
   renderLive();
 }
-async function refresh(first=false){state=await api("state");if(first){$("draft").value=state.draft;avatarPosition=state.avatar_position||{x:1,y:1};chatWindow=state.chat_geometry||{...DEFAULT_CHAT_WINDOW};modelId=state.cloud.selected_model||"";chatView=state.chat_view||{...DEFAULT_CHAT_VIEW};readingPosition=state.chat_reading||{bottom:true,message_id:0,offset:0};readingReady=true;applyChatView();}avatarPrefs=state.avatar_preferences||avatarPrefs;desktopActive=!!state.desktop?.active;renderCategories();renderNotes();renderCloud();renderMessages();renderAvatar();
+async function refresh(first=false){state=await api("state");if(first){$("draft").value=state.draft;avatarPosition=state.avatar_position||{x:1,y:1};chatWindow=state.chat_geometry||{...DEFAULT_CHAT_WINDOW};modelId=state.cloud.selected_model||"";chatView={...DEFAULT_CHAT_VIEW,...(state.chat_view||{})};readingPosition=state.chat_reading||{bottom:true,message_id:0,offset:0};readingReady=true;applyChatView();}avatarPrefs=state.avatar_preferences||avatarPrefs;desktopActive=!!state.desktop?.active;renderCategories();renderNotes();renderCloud();renderMessages();renderAvatar();
   if(first){resizeDraft();recoverLatest(state.latest_request);}
   if(state.uncertain)$("chat-warning").textContent="Есть запросы с неизвестным результатом. Автоповтор отключён.";
 }
 function openNote(n){editing=n?.id||null;$("note-heading").textContent=n?"Редактировать запись":"Новая запись";$("note-title").value=n?.title||"";$("note-body").value=n?.body||"";$("note-error").textContent="";$("note-category").replaceChildren(...state.categories.map(c=>{const o=el("option","",c);o.value=c;return o;}));$("note-category").value=n?.category||section||state.categories[0];$("delete-note").hidden=!n;$("note-dialog").showModal();$("note-title").focus();}
 let avatarPosition={x:1,y:1},avatarPrefs={size:240,opacity:100,particles:25,motion:true,quality:"hd",glow:false,shimmer:false,petals:false,float:false,pulse:true,locked:false,profiles:{}},desktopActive=false,drag=null,suppressClick=false,avatarRevision=0,avatarQueue=Promise.resolve(),longPressTimer=null,blockDialogClick=false;
 const panel=$("empress-panel"),avatar=$("open-chat"),chat=$("chat-panel");
-const DEFAULT_CHAT_VIEW={theme:"graphite",font:"normal",width:"normal",cinematic:true,animate:true,fullscreen:false};
-let chatView={...DEFAULT_CHAT_VIEW},readingPosition={bottom:true,message_id:0,offset:0},readingTimer=null,readingQueue=Promise.resolve(),viewQueue=Promise.resolve(),readingReady=false;
+const DEFAULT_CHAT_STYLE={theme:"graphite",font:"normal",width:"normal",cinematic:true,animate:true,fontFamily:"system",sceneFont:"serif",glow:true};
+const DEFAULT_CHAT_VIEW={...DEFAULT_CHAT_STYLE,fullscreen:false,profiles:{}};
+let chatView={...DEFAULT_CHAT_VIEW},readingPosition={bottom:true,message_id:0,offset:0},readingTimer=null,readingQueue=Promise.resolve(),viewQueue=Promise.resolve(),viewRevision=0,readingReady=false,readingMode=false;
+const styleKeys=Object.keys(DEFAULT_CHAT_STYLE);
+const settingsTabs=["model","look","window"];
+function selectSettingsTab(name,focus=false){
+  for(const tab of settingsTabs){
+    const active=tab===name,b=$("settings-tab-"+tab);
+    b.setAttribute("aria-selected",String(active));b.tabIndex=active?0:-1;
+    $("settings-"+tab).hidden=!active;if(active&&focus)b.focus();
+  }
+}
+for(const tab of settingsTabs){
+  const button=$("settings-tab-"+tab);
+  button.onclick=()=>selectSettingsTab(tab);
+  button.onkeydown=e=>{
+    if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;e.preventDefault();
+    let ix=settingsTabs.indexOf(tab);selectSettingsTab(settingsTabs[e.key==="Home"?0:e.key==="End"?2:(ix+(e.key==="ArrowLeft"?2:1))%3],true);
+  };
+}
+function populateStyleProfiles(){
+  const control=$("chat-profile"),selected=control.value;
+  control.replaceChildren(new Option("Выбрать стиль…",""),...Object.keys(chatView.profiles||{}).map(name=>new Option(name,name)));
+  if(Object.hasOwn(chatView.profiles||{},selected))control.value=selected;
+  $("chat-profile-load").disabled=$("chat-profile-delete").disabled=!control.value;
+}
 function applyChatView(){
-  for(const key of ["theme","font","width","cinematic","animate","fullscreen"])chat.dataset[key]=String(chatView[key]);
+  for(const key of [...styleKeys,"fullscreen"]){chat.dataset[key]=String(chatView[key]);$("chat-preview").dataset[key]=String(chatView[key]);}
   $("chat-theme").value=chatView.theme;$("chat-font").value=chatView.font;$("chat-line-width").value=chatView.width;
-  $("chat-cinematic").checked=chatView.cinematic;$("chat-animate").checked=chatView.animate;
+  $("chat-font-family").value=chatView.fontFamily;$("chat-scene-font").value=chatView.sceneFont;
+  $("chat-cinematic").checked=chatView.cinematic;$("chat-animate").checked=chatView.animate;$("chat-glow").checked=chatView.glow;
   $("chat-fullscreen").setAttribute("aria-pressed",String(chatView.fullscreen));
   const title=chatView.fullscreen?"Свернуть полноэкранный режим":"На весь экран";
   $("chat-fullscreen").setAttribute("aria-label",title);$("chat-fullscreen").title=title;
-  applyChatWindow();
+  populateStyleProfiles();applyChatWindow();
 }
 function saveChatView(){
-  const value={...chatView};viewQueue=viewQueue.catch(()=>{}).then(()=>api("chat-view",value)).catch(()=>{$("cloud-error").textContent="Настройки оформления не сохранены.";});
+  const value=JSON.parse(JSON.stringify(chatView)),revision=++viewRevision;
+  $("chat-style-status").textContent="Сохранение…";
+  viewQueue=viewQueue.catch(()=>{}).then(()=>api("chat-view",value)).then(()=>{if(revision===viewRevision)$("chat-style-status").textContent="Сохранено локально";}).catch(()=>{if(revision===viewRevision)$("chat-style-status").textContent="Настройки оформления не сохранены.";});
 }
-function changeChatView(){
+function applyStyle(value){
   const saved=currentReading();
-  chatView={...chatView,theme:$("chat-theme").value,font:$("chat-font").value,width:$("chat-line-width").value,cinematic:$("chat-cinematic").checked,animate:$("chat-animate").checked};
+  chatView={...chatView,...value};
   applyChatView();timelineKey="";renderMessages();restoreReading(saved);saveChatView();
 }
-for(const id of ["chat-theme","chat-font","chat-line-width","chat-cinematic","chat-animate"])$(id).addEventListener("change",changeChatView);
+function changeChatView(){
+  applyStyle({theme:$("chat-theme").value,font:$("chat-font").value,width:$("chat-line-width").value,cinematic:$("chat-cinematic").checked,animate:$("chat-animate").checked,fontFamily:$("chat-font-family").value,sceneFont:$("chat-scene-font").value,glow:$("chat-glow").checked});
+}
+for(const id of ["chat-theme","chat-font","chat-line-width","chat-cinematic","chat-animate","chat-font-family","chat-scene-font","chat-glow"])$(id).addEventListener("change",changeChatView);
 $("chat-fullscreen").onclick=()=>{const saved=currentReading();chatView={...chatView,fullscreen:!chatView.fullscreen};applyChatView();restoreReading(saved);saveChatView();};
+$("chat-profile").onchange=()=>{$("chat-profile-load").disabled=$("chat-profile-delete").disabled=!$("chat-profile").value;};
+$("chat-profile-save").onclick=()=>{
+  const name=$("chat-profile-name").value.trim();
+  if(!name||name.length>36||["__proto__","constructor","prototype"].includes(name)){$("chat-style-status").textContent="Введи название своего стиля.";return;}
+  if(Object.hasOwn(chatView.profiles,name)&&!confirm("Заменить стиль?"))return;
+  if(!Object.hasOwn(chatView.profiles,name)&&Object.keys(chatView.profiles).length>=12){$("chat-style-status").textContent="Можно сохранить до 12 стилей.";return;}
+  const profile=Object.fromEntries(styleKeys.map(key=>[key,chatView[key]]));
+  chatView={...chatView,profiles:{...chatView.profiles,[name]:profile}};
+  $("chat-profile-name").value="";populateStyleProfiles();$("chat-profile").value=name;$("chat-profile").onchange();saveChatView();
+};
+$("chat-profile-load").onclick=()=>{const name=$("chat-profile").value;if(Object.hasOwn(chatView.profiles,name))applyStyle(chatView.profiles[name]);};
+$("chat-profile-delete").onclick=()=>{
+  const name=$("chat-profile").value;if(!Object.hasOwn(chatView.profiles,name)||!confirm("Удалить сохранённый стиль?"))return;
+  const profiles={...chatView.profiles};delete profiles[name];chatView={...chatView,profiles};populateStyleProfiles();saveChatView();
+};
+function setReadingMode(enabled){
+  const saved=currentReading();readingMode=enabled;chat.dataset.reading=String(enabled);
+  $("exit-reading").hidden=!enabled;
+  if(chat.open){restoreReading(saved);if(enabled)$("exit-reading").focus({preventScroll:true});else $("chat-identity").focus({preventScroll:true});}
+}
+$("enter-reading").onclick=()=>{$("cloud-dialog").close();if(!chat.open)toggleChat(true);setReadingMode(true);};
+$("exit-reading").onclick=()=>setReadingMode(false);
 function currentReading(){
   if(!chat.open)return readingPosition;
   const target=$("messages"),top=target.getBoundingClientRect().top;
@@ -328,8 +383,8 @@ function toggleChat(open){
     chatOpened=true;resizeDraft();$("chat-identity").focus({preventScroll:true});
   }else if(!open&&chat.open){syncLatest();flushReading();chat.close();}
 }
-chat.addEventListener("cancel",()=>{syncLatest();flushReading();});
-chat.addEventListener("close",()=>{document.body.classList.remove("chat-open");avatar.setAttribute("aria-expanded","false");renderAvatar();
+chat.addEventListener("cancel",e=>{if(readingMode){e.preventDefault();setReadingMode(false);return;}syncLatest();flushReading();});
+chat.addEventListener("close",()=>{readingMode=false;chat.dataset.reading="false";$("exit-reading").hidden=true;document.body.classList.remove("chat-open");avatar.setAttribute("aria-expanded","false");renderAvatar();
   if(!desktopActive)avatar.focus({preventScroll:true});else $("return-avatar").focus({preventScroll:true});
 });
 function openAvatarSettings(){
@@ -494,7 +549,7 @@ $("avatar-profile-delete").onclick=()=>{
 };
 $("avatar-dialog").addEventListener("close",()=>{if(prefsTimer)persistAvatarPrefs();});
 setInterval(async()=>{if(!desktopActive)return;try{const r=await api("desktop/status");if(!r.active){desktopActive=false;const latest=await api("state");avatarPrefs=latest.avatar_preferences||avatarPrefs;renderAvatar();}}catch{}},2500);
-function openSettings(){if($("cloud-dialog").open)return;$("api-key").value="";$("cloud-error").textContent="";renderCloud();$("cloud-dialog").showModal();}
+function openSettings(){if($("cloud-dialog").open)return;selectSettingsTab("model");$("api-key").value="";$("cloud-error").textContent="";renderCloud();$("cloud-dialog").showModal();}
 function saveDraft(){const v=$("draft").value;draftQueue=draftQueue.catch(()=>{}).then(async()=>{await api("draft",{text:v});$("draft-state").textContent="";}).catch(()=>{$("draft-state").textContent="Не сохранено — проверь запуск";});return draftQueue;}
 function resizeDraft(){const field=$("draft");field.style.height="auto";const height=Math.min(160,Math.max(58,field.scrollHeight));field.style.height=height+"px";}
 $("draft").addEventListener("input",()=>{resizeDraft();syncSendState();saveDraft();});
@@ -544,8 +599,10 @@ function renderLive(){
   const answer=live.querySelector(".live-answer"),text=answer.querySelector(".live-text");
   const content=liveRequest.answer||"";
   if(text.dataset.content!==content||text.dataset.state!==liveRequest.state){
+    const firstText=content&&!text.dataset.content;
     text.replaceChildren(content?renderRichText(content):el("span","stream-wait",liveRequest.state==="unknown"?"Текст ответа не получен.":"Ожидаю ответ…"));
     text.dataset.content=content;text.dataset.state=liveRequest.state;
+    if(firstText&&chatView.animate&&chatView.glow)answer.classList.add("answer-glow");
   }
   answer.querySelector(".partial-note")?.remove();
   if(liveRequest.state==="unknown")answer.append(el("p","partial-note","Неполный ответ · результат не подтверждён"));

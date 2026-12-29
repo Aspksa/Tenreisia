@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as temp:
                 p=browser.new_page(viewport={"width":1440,"height":920},reduced_motion="reduce");p.goto(url+"?chat=1")
                 expect(p.locator("#chat-panel")).to_be_visible();expect(p.locator(".message")).to_have_count(18)
                 chat=p.locator("#chat-panel")
-                p.locator("#chat-settings").click();p.locator("#chat-theme").select_option("night")
+                p.locator("#chat-settings").click();p.locator("#settings-tab-look").click();p.locator("#chat-theme").select_option("night")
                 p.locator("#chat-font").select_option("large");p.locator("#chat-line-width").select_option("wide")
                 expect(chat).to_have_attribute("data-theme","night");expect(chat).to_have_attribute("data-font","large");expect(chat).to_have_attribute("data-width","wide")
                 assert p.locator(".message-text").first.evaluate("e=>getComputedStyle(e).fontSize")=="19px"

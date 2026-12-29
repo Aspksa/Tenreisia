@@ -1,18 +1,35 @@
-"""Local appearance and reading-position schema."""
-DEFAULT_VIEW={"theme":"graphite","font":"normal","width":"normal","cinematic":True,"animate":True,"fullscreen":False}
+"""Local appearance, named style profiles and reading-position schema."""
+THEMES=("graphite","gold","night","scarlet","jade","porcelain","sapphire","amethyst","obsidian")
+FAMILIES=("system","serif","book")
+DEFAULT_STYLE={"theme":"graphite","font":"normal","width":"normal","cinematic":True,"animate":True,"fontFamily":"system","sceneFont":"serif","glow":True}
+DEFAULT_VIEW={**DEFAULT_STYLE,"fullscreen":False,"profiles":{}}
 DEFAULT_READING={"bottom":True,"message_id":0,"offset":0}
 
-def view(value):
+def style(value):
     if not isinstance(value,dict):raise ValueError("Неверные настройки чата.")
     result={}
-    for key,allowed in (("theme",("graphite","gold","night")),("font",("small","normal","large")),("width",("narrow","normal","wide"))):
-        item=value.get(key,DEFAULT_VIEW[key])
+    for key,allowed in (("theme",THEMES),("font",("small","normal","large")),("width",("narrow","normal","wide")),("fontFamily",FAMILIES),("sceneFont",FAMILIES)):
+        item=value.get(key,DEFAULT_STYLE[key])
         if item not in allowed:raise ValueError("Неверная настройка чата.")
         result[key]=item
-    for key in ("cinematic","animate","fullscreen"):
-        item=value.get(key,DEFAULT_VIEW[key])
+    for key in ("cinematic","animate","glow"):
+        item=value.get(key,DEFAULT_STYLE[key])
         if type(item) is not bool:raise ValueError("Неверный переключатель чата.")
         result[key]=item
+    return result
+
+def view(value):
+    result=style(value)
+    fullscreen=value.get("fullscreen",False)
+    if type(fullscreen) is not bool:raise ValueError("Неверный режим окна.")
+    result["fullscreen"]=fullscreen
+    profiles=value.get("profiles",{})
+    if not isinstance(profiles,dict) or len(profiles)>12:raise ValueError("Можно сохранить до 12 стилей.")
+    result["profiles"]={}
+    for name,preset in profiles.items():
+        if not isinstance(name,str) or not name.strip() or name!=name.strip() or len(name)>36 or any(ord(c)<32 for c in name) or name in ("__proto__","constructor","prototype"):
+            raise ValueError("Название профиля: от 1 до 36 символов.")
+        result["profiles"][name]=style(preset)
     return result
 
 def reading(value):

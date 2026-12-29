@@ -97,4 +97,24 @@ class StreamTests(unittest.TestCase):
             with self.assertRaises(server.InputError):store.save_chat_setting("chat_view",{**view,"theme":"bogus"},chat_preferences.view)
             with self.assertRaises(server.InputError):store.save_chat_setting("chat_reading",{**reading,"message_id":True},chat_preferences.reading)
 
+    def test_new_theme_profiles_and_migration(self):
+        old={"theme":"gold","font":"large","width":"wide","cinematic":True,"animate":False,"fullscreen":True}
+        restored=chat_preferences.view(old)
+        self.assertEqual(restored["theme"],"gold")
+        self.assertEqual(restored["fontFamily"],"system")
+        self.assertEqual(restored["profiles"],{})
+        for theme in chat_preferences.THEMES:
+            profile=chat_preferences.style({**restored,"theme":theme,"fontFamily":"book","sceneFont":"system"})
+            self.assertEqual(profile["theme"],theme)
+            self.assertNotIn("profiles",profile)
+        with tempfile.TemporaryDirectory() as d:
+            store=server.Store(Path(d)/"db.sqlite3")
+            profile=chat_preferences.style({**restored,"theme":"porcelain","fontFamily":"serif","glow":False})
+            value={**restored,"profiles":{"Фарфор":profile}}
+            store.save_chat_setting("chat_view",value,chat_preferences.view)
+            self.assertEqual(server.Store(store.path).state()["chat_view"],value)
+            for bad in ({**value,"glow":0},{**value,"fontFamily":"remote"},{**value,"profiles":{"__proto__":profile}},{**value,"profiles":{"bad":{**profile,"sceneFont":"bad"}}},{**value,"profiles":{str(i):profile for i in range(13)}}):
+                with self.assertRaises(server.InputError):store.save_chat_setting("chat_view",bad,chat_preferences.view)
+            self.assertEqual(store.state()["chat_view"],value)
+
 if __name__=="__main__":unittest.main()
