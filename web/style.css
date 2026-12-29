@@ -85,3 +85,15 @@ body.chat-open{overflow:hidden}
  .chat-head .avatar{width:42px;height:42px}
 }
 @media(prefers-reduced-motion:no-preference){dialog.chat[open]{animation:chat-appear .16s ease-out}@keyframes chat-appear{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:scale(1)}}}
+/* v0.4: only the empress artwork, with the original high-resolution source. */
+.empress-panel{width:218px;background:transparent;filter:none;}
+.empress-launch{padding:0;gap:0;border:0;border-radius:0;background:transparent;box-shadow:none;}
+.empress-launch:hover{background:transparent}
+.portrait-frame{width:100%;height:auto;aspect-ratio:1/1;overflow:visible}
+.portrait-frame::before,.portrait-frame::after{display:none}
+.portrait-frame img{width:100%;height:auto;object-fit:contain;filter:drop-shadow(0 5px 13px #0005);transform:none}
+.empress-launch:hover .portrait-frame img{filter:drop-shadow(0 5px 15px #0006)}
+.desktop-launch{right:1px;top:3px;opacity:0;pointer-events:none;width:30px;height:30px;font-size:17px}
+.empress-panel:hover .desktop-launch,.empress-panel:focus-within .desktop-launch,.desktop-launch:focus-visible{opacity:1;pointer-events:auto}
+@media (hover:none),(pointer:coarse){.desktop-launch{opacity:1;pointer-events:auto}}
+@media(max-width:670px){.empress-panel{width:138px}.empress-launch{padding:0;box-shadow:none;border:0;background:transparent}.desktop-launch{width:26px;height:26px;font-size:15px}}

@@ -7,7 +7,7 @@ import threading
 import urllib.request
 import webbrowser
 
-SIZE=180
+SIZE=240
 COLOR="#11121b"
 
 def clamp_position(x,y,bounds,size=SIZE,visible=45):

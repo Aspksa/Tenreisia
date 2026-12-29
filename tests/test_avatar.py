@@ -19,15 +19,15 @@ class AvatarTests(unittest.TestCase):
 
     def test_multimonitor_native_position(self):
         bounds=(-1920,-200,1920,1080)
-        self.assertEqual(desktop_avatar.clamp_position(-5000,-1000,bounds),(-2055,-335))
+        self.assertEqual(desktop_avatar.clamp_position(-5000,-1000,bounds),(-2115,-395))
         self.assertEqual(desktop_avatar.clamp_position(9000,9000,bounds),(1875,1035))
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"pos.json"
             desktop_avatar.save_position(p,(-400,50))
             self.assertEqual(desktop_avatar.read_position(p,bounds),(-400,50))
-            self.assertEqual(desktop_avatar.read_position(p,(0,0,800,600)),(-135,50))
+            self.assertEqual(desktop_avatar.read_position(p,(0,0,800,600)),(-195,50))
             p.write_text("invalid")
-            self.assertEqual(desktop_avatar.read_position(p,(0,0,800,600)),(598,340))
+            self.assertEqual(desktop_avatar.read_position(p,(0,0,800,600)),(538,280))
 
     def test_companion_only_explicit_single_instance(self):
         with tempfile.TemporaryDirectory() as d:

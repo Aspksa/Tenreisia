@@ -8,14 +8,12 @@
 <div class="intro"><div class="eyebrow"><span class="line"></span> ТВОЯ БАЗА ЗНАНИЙ</div><h1 id="workspace-title">Пространство знаний</h1><p>Храни важное. Возвращайся к идеям. Создавай собственную историю.</p></div>
 <div class="stats"><div><span>Заметки</span><strong id="noteCount">0</strong><small>в локальной базе</small></div><div><span>Разделы</span><strong id="categoryCount">6</strong><small>для твоих знаний</small></div><div><span>Диалог</span><strong id="messageCount">0</strong><small>сохранённых сообщений</small></div></div>
 <div class="collection"><div class="collection-top"><div><h2 id="list-title">Записи</h2><p id="list-label">Все разделы</p></div><button class="primary" id="new-note">＋ Запись</button></div><label class="search"><span>⌕</span><input id="search" placeholder="Поиск по названию и тексту" aria-label="Поиск"></label><div id="notes" class="notes"></div></div>
-<footer>Tenreisia <span>·</span> v0.3 <span>·</span> Локальная веб-версия</footer></section>
+<footer>Tenreisia <span>·</span> v0.4 <span>·</span> Локальная веб-версия</footer></section>
 <aside class="empress-panel" id="empress-panel" aria-label="Тэнрейсия">
 <button id="open-chat" class="empress-launch" aria-controls="chat-panel" aria-expanded="false" aria-label="Открыть чат с Тэнрейсией">
-<div class="empress-kicker" aria-hidden="true">✦ &nbsp; ТЭНРЕЙСИЯ</div>
 <div class="portrait-frame"><img src="/empress.webp" alt="Тэнрейсия — черноволосая императрица-лисица в золотом одеянии" draggable="false"></div>
-<div class="empress-caption"><span class="empress-hint">Открыть чат</span><small class="drag-hint">Можно перемещать</small></div>
 </button>
-<button class="desktop-launch" id="desktop-launch" hidden title="Перенести аватар на рабочий стол" aria-label="Перенести аватар на рабочий стол">↗</button>
+<button class="desktop-launch" id="desktop-launch" hidden title="Перенести аватар на рабочий стол" aria-label="Перенести аватар на рабочий стол">↗︎</button>
 </aside>
 <dialog class="chat" id="chat-panel" aria-label="Чат с Тэнрейсией"><div class="chat-head"><button class="avatar" id="portrait-close" aria-label="Свернуть чат"><img src="/empress.webp" alt=""></button><div><h2>Тэнрейсия</h2><p id="cloud-status">Модель не подключена</p></div><button id="chat-settings" class="icon" aria-label="Настроить модель">⋯</button><button id="close-chat" class="icon close-chat" aria-label="Закрыть чат">×</button></div><div class="chat-body" id="messages"><div class="welcome"><div class="crest">✦</div><h3>Добро пожаловать.</h3><p>Здесь будет наш разговор. Подключи модель Cloud.ru, чтобы начать общение.</p><button id="welcome-settings" class="secondary">Подключить модель</button></div></div>
 <div class="composer"><span class="chat-warning" id="chat-warning" role="status"></span><label for="model" class="model-label">Модель</label><select id="model" aria-label="Выбрать модель"><option value="">Не подключена</option></select><div class="compose-box"><textarea id="draft" maxlength="12000" rows="3" placeholder="Напиши Тэнрейсии…" aria-label="Сообщение"></textarea><div class="compose-bottom"><small id="draft-state">Локальный черновик</small><button class="send" id="send" aria-label="Отправить">↑</button></div></div><p class="privacy">Отправка в Cloud.ru только после подтверждения.</p></div></dialog>
