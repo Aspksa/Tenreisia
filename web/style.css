@@ -483,3 +483,8 @@ dialog.chat[data-theme] .message-text .scene-dialogue{font-family:var(--chat-fon
 .pose-card[aria-pressed="true"]{border-color:#e4be7d;color:#ffe4b9;background:#46362466;box-shadow:inset 0 0 0 1px #e4be7d33}
 .avatar-art:not([data-pose="classic"]) .hair-layer{display:none!important}
 #portrait-close img:not([data-pose="classic"]){transform:scale(1)!important;object-fit:contain}
+
+.cloud-diagnostic{margin:12px 0;padding:10px 12px;border:1px solid var(--chat-border,#514638);border-radius:11px;background:#1a19222b}
+.cloud-diagnostic summary{cursor:pointer;color:var(--chat-accent,#e4be7d);font-size:13px}
+.cloud-diagnostic .settings-note{margin:8px 0;line-height:1.55}
+.cloud-diagnostic button{width:100%;margin:4px 0}

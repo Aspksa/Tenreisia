@@ -8,7 +8,7 @@
 <div class="intro"><div class="eyebrow"><span class="line"></span> ТВОЯ БАЗА ЗНАНИЙ</div><h1 id="workspace-title">Пространство знаний</h1><p>Храни важное. Возвращайся к идеям. Создавай собственную историю.</p></div>
 <div class="stats"><div><span>Заметки</span><strong id="noteCount">0</strong><small>в локальной базе</small></div><div><span>Разделы</span><strong id="categoryCount">6</strong><small>для твоих знаний</small></div><div><span>Диалог</span><strong id="messageCount">0</strong><small>сохранённых сообщений</small></div></div>
 <div class="collection"><div class="collection-top"><div><h2 id="list-title">Записи</h2><p id="list-label">Все разделы</p></div><button class="primary" id="new-note">＋ Запись</button></div><label class="search"><span>⌕</span><input id="search" placeholder="Поиск по названию и тексту" aria-label="Поиск"></label><div id="notes" class="notes"></div></div>
-<footer>Tenreisia <span>·</span> v1.2 <span>·</span> Локальная веб-версия</footer></section>
+<footer>Tenreisia <span>·</span> v1.3 <span>·</span> Локальная веб-версия</footer></section>
 <aside class="empress-panel" id="empress-panel" aria-label="Тэнрейсия">
 <button id="open-chat" class="empress-launch" aria-controls="chat-panel" aria-expanded="false" aria-label="Открыть чат с Тэнрейсией; правая кнопка — настройки" aria-haspopup="dialog">
 <div class="portrait-frame avatar-art"><div class="avatar-aura" aria-hidden="true"></div><div class="avatar-figure"><img class="portrait-main" src="/empress.webp" alt="Тэнрейсия — черноволосая императрица-лисица в золотом одеянии" draggable="false"><img class="hair-layer hair-left" src="/empress.webp" alt="" aria-hidden="true" draggable="false"><img class="hair-layer hair-right" src="/empress.webp" alt="" aria-hidden="true" draggable="false"></div><div class="avatar-particles" aria-hidden="true"></div><div class="avatar-petals" aria-hidden="true"></div><div class="avatar-shimmer" aria-hidden="true"></div><div class="avatar-pulse" aria-hidden="true"></div></div>
@@ -97,6 +97,11 @@
   </details>
   <button type="button" id="disconnect" class="secondary" hidden>Отключить Cloud.ru</button>
   <p class="settings-note">Ключ только в памяти. Нажатие «Отправить» или Ctrl+Enter сразу передаёт запрос выбранной модели и ограниченную историю в Cloud.ru. Стоимость зависит от тарифа. Заметки остаются на ПК.</p>
+  <details class="cloud-diagnostic"><summary>Диагностика подключения</summary>
+    <p id="cloud-diagnostic-status" class="settings-note" role="status">Подключение ещё не проверено.</p>
+    <button type="button" class="secondary" id="cloud-check">Проверить подключение</button>
+    <p class="settings-note">Только проверка каталога. Генерация ответа не запускается.</p>
+  </details>
   <p class="error" id="cloud-error" role="alert"></p>
 </section>
 <section class="settings-section" id="settings-look" role="tabpanel" aria-labelledby="settings-tab-look" hidden>

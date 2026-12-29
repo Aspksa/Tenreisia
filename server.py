@@ -15,6 +15,8 @@ import sqlite3
 import threading
 import urllib.error
 import urllib.request
+import urllib.parse
+import cloud_diagnostics as diag
 import uuid
 import webbrowser
 import avatar_preferences
@@ -64,6 +66,8 @@ class Store:
                 id TEXT PRIMARY KEY, prompt TEXT NOT NULL, model TEXT NOT NULL,
                 state TEXT NOT NULL, answer TEXT, created TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS sealed_requests(id TEXT PRIMARY KEY, created TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS request_errors(id TEXT PRIMARY KEY, code TEXT NOT NULL);
             """)
             c.execute("UPDATE requests SET state='unknown' WHERE state='pending'")
 
@@ -112,12 +116,21 @@ class Store:
     def latest_request(self,c):
         row=c.execute("SELECT id,prompt,model,state,answer,created FROM requests ORDER BY (state='pending') DESC,rowid DESC LIMIT 1").fetchone()
         # Completed replies are already in messages; only pending or incomplete data need recovery.
-        return dict(row) if row and row["state"]!="done" else None
+        return self.request_result(c,row) if row and row["state"]!="done" else None
 
     def request_status(self,ident):
         with self.db() as c:
             row=c.execute("SELECT id,prompt,model,state,answer,created FROM requests WHERE id=?",(ident,)).fetchone()
-        return dict(row) if row else {"id":ident,"state":"missing"}
+            if row:return self.request_result(c,row)
+            sealed=c.execute("SELECT 1 FROM sealed_requests WHERE id=?",(ident,)).fetchone()
+            return {"id":ident,"state":"sealed" if sealed else "missing"}
+
+    def request_result(self,c,row):
+        result=dict(row)
+        if result["state"]=="unknown":
+            error=c.execute("SELECT code FROM request_errors WHERE id=?",(result["id"],)).fetchone()
+            result["diagnostic"]=diag.MESSAGES.get(error[0] if error else "interrupted",diag.MESSAGES["interrupted"])
+        return result
 
     def chat_geometry(self,c):
         row=c.execute("SELECT value FROM settings WHERE key='chat_geometry'").fetchone()
@@ -286,6 +299,9 @@ class App:
         self.pending={}
         self.lock=threading.RLock()
         self.token=secrets.token_urlsafe(32)
+        self.updates=threading.Condition()
+        self.listeners=threading.BoundedSemaphore(8)
+        self.diagnostic=diag.report("no_key","catalog")
 
     def _test_stream_adapter(self,key,body):
         # Dependency-injected test providers can return a complete JSON answer.
@@ -296,6 +312,40 @@ class App:
     def stream_status(self,data):
         return self.store.request_status(field(data.get("request_id"),80))
 
+    def signal_update(self):
+        with self.updates:self.updates.notify_all()
+
+    def request_updates(self,ident):
+        previous=None
+        while True:
+            # Read and wait under the condition to avoid missing a notification.
+            with self.updates:
+                result=self.store.request_status(ident)
+                if result==previous:
+                    self.updates.wait(timeout=10)
+                    result=self.store.request_status(ident)
+                unchanged=result==previous
+            if unchanged:
+                yield {"heartbeat":True}
+            else:
+                yield result
+                previous=result
+                if result["state"]!="pending":return
+
+    def seal_missing(self,data):
+        ident=field(data.get("request_id"),80)
+        with self.lock:
+            with self.store.db() as c:
+                row=c.execute("SELECT * FROM requests WHERE id=?",(ident,)).fetchone()
+                if row:return self.store.request_result(c,row)
+                c.execute("INSERT OR IGNORE INTO sealed_requests VALUES(?,?)",(ident,now()))
+        self.signal_update()
+        return {"id":ident,"state":"sealed"}
+
+    def check_sealed(self,c,ident):
+        if c.execute("SELECT 1 FROM sealed_requests WHERE id=?",(ident,)).fetchone():
+            raise InputError("Запрос закрыт локально. Отправь новый только вручную.")
+
     def start_stream(self,data):
         ident=field(data.get("request_id"),80)
         if data.get("send_action") is not True:raise InputError("Отправка требует явного действия.")
@@ -303,16 +353,21 @@ class App:
         with self.lock:
             with self.store.db() as c:
                 existing=c.execute("SELECT id,prompt,model,state,answer,created FROM requests WHERE id=?",(ident,)).fetchone()
-                if existing:return dict(existing)
+                if existing:
+                    if existing["prompt"]!=prompt or existing["model"]!=model:raise InputError("Идентификатор уже принадлежит другому запросу.")
+                    return self.store.request_result(c,existing)
+                self.check_sealed(c,ident)
                 if c.execute("SELECT 1 FROM requests WHERE state='pending' LIMIT 1").fetchone():
                     raise InputError("Другой запрос уже выполняется. Дождись его завершения.")
                 if not self.key or model not in self.models:raise InputError("Сначала выбери модель в настройках.")
                 messages=self.store.preview(model,prompt);key=self.key
                 c.execute("INSERT INTO requests VALUES(?,?,?,?,?,?)",(ident,prompt,model,"pending","",now()))
+            self.signal_update()
             # The worker is independent of the browser request or tab lifetime.
             try:threading.Thread(target=self._stream_worker,args=(ident,model,prompt,messages,key),daemon=True).start()
             except Exception:
                 with self.store.db() as c:c.execute("UPDATE requests SET state='unknown' WHERE id=?",(ident,))
+                self.signal_update()
         return self.store.request_status(ident)
 
     def _stream_worker(self,ident,model,prompt,messages,key):
@@ -325,12 +380,19 @@ class App:
                 if len(answer)>200000:raise ValueError("Reply too large")
                 # Persist even a final short fragment before a long provider pause.
                 with self.store.db() as c:c.execute("UPDATE requests SET answer=? WHERE id=? AND state='pending'",(answer,ident))
+                self.signal_update()
             if not answer.strip():raise ValueError("No reply")
             self._save_completed(ident,model,prompt,answer)
-        except Exception:
-            # Unknown or interrupted response stays recoverable but never enters model history.
-            with self.store.db() as c:
-                c.execute("UPDATE requests SET state='unknown',answer=? WHERE id=? AND state='pending'",(answer[:200000],ident))
+        except Exception as exc:
+            self.mark_unknown(ident,answer[:200000],exc)
+
+    def mark_unknown(self,ident,answer,exc):
+        code=diag.classify(exc)
+        with self.store.db() as c:
+            c.execute("UPDATE requests SET state='unknown',answer=? WHERE id=? AND state='pending'",(answer,ident))
+            c.execute("INSERT OR REPLACE INTO request_errors VALUES(?,?)",(ident,code))
+        with self.lock:self.diagnostic=diag.report(code,"generation")
+        self.signal_update()
 
     def _save_completed(self,ident,model,prompt,answer):
         with self.store.db() as c:
@@ -338,9 +400,12 @@ class App:
             if claimed.rowcount!=1:return
             c.executemany("INSERT INTO messages(role,content,model,created) VALUES(?,?,?,?)",[("user",prompt,model,now()),("assistant",answer,model,now())])
             c.execute("UPDATE settings SET value='' WHERE key='draft' AND value=?",(prompt,))
+        with self.lock:self.diagnostic=diag.report("generation_ok","generation")
+        self.signal_update()
 
     def connect(self,key):
         key=field(key,4096)
+        started=time.monotonic()
         try:
             data=self.provider(key,"/models")["data"]
             models={}
@@ -351,18 +416,35 @@ class App:
                 # Unknown pricing is never presented as free.
                 models[m["id"]]={"id":m["id"]}
             if not models: raise ValueError("No models")
-        except Exception:
-            raise InputError("Не удалось получить каталог Cloud.ru. Проверь ключ, сеть и доступ.")
+        except Exception as exc:
+            with self.lock:self.diagnostic=diag.report(diag.classify(exc),"catalog",started)
+            raise InputError(diag.MESSAGES[diag.classify(exc)]) from None
         with self.lock:
             self.key=key
             self.models=models
             self.pending.clear()
+            self.diagnostic=diag.report("ok","catalog",started)
         return self.cloud_state()
+
+    def check_cloud(self):
+        with self.lock:key=self.key
+        if not key:raise InputError(diag.MESSAGES["no_key"])
+        started=time.monotonic()
+        try:
+            data=self.provider(key,"/models")["data"]
+            if not isinstance(data,list) or not any(isinstance(m,dict) and isinstance(m.get("id"),str) for m in data):raise ValueError("Invalid catalog")
+            selected=self.store.chat_model()
+            accessible={m["id"] for m in data if isinstance(m,dict) and isinstance(m.get("id"),str)}
+            result=diag.report("model" if selected and selected not in accessible else "ok","catalog",started)
+        except Exception as exc:result=diag.report(diag.classify(exc),"catalog",started)
+        with self.lock:
+            if self.key==key:self.diagnostic=result
+            return dict(self.diagnostic)
 
     def cloud_state(self):
         with self.lock:
             stored=self.store.chat_model()
-            return {"connected":bool(self.key),"models":list(self.models.values()),"selected_model":stored if stored in self.models else ""}
+            return {"connected":bool(self.key),"models":list(self.models.values()),"selected_model":stored if stored in self.models else "","diagnostic":dict(self.diagnostic)}
 
     def select_model(self,data):
         model=field(data.get("model"),512,allow_empty=True)
@@ -376,6 +458,7 @@ class App:
             self.key=""
             self.models={}
             self.pending.clear()
+            self.diagnostic=diag.report("no_key","catalog")
         return self.cloud_state()
 
     def preview(self,data):
@@ -395,6 +478,7 @@ class App:
             with self.store.db() as c:
                 old=c.execute("SELECT state,answer FROM requests WHERE id=?",(ident,)).fetchone()
                 if old: return dict(old)
+                self.check_sealed(c,ident)
                 if c.execute("SELECT 1 FROM requests WHERE state='pending' LIMIT 1").fetchone():raise InputError("Другой запрос уже выполняется.")
                 if data.get("approved") is not True: raise InputError("Нужно подтвердить отправку.")
                 item=self.pending.pop(data.get("token",""),None)
@@ -411,8 +495,11 @@ class App:
         model=field(data.get("model"),512)
         with self.lock:
             with self.store.db() as c:
-                old=c.execute("SELECT state,answer FROM requests WHERE id=?",(ident,)).fetchone()
-                if old:return dict(old)
+                old=c.execute("SELECT * FROM requests WHERE id=?",(ident,)).fetchone()
+                if old:
+                    if old["prompt"]!=prompt or old["model"]!=model:raise InputError("Идентификатор уже принадлежит другому запросу.")
+                    return self.store.request_result(c,old)
+                self.check_sealed(c,ident)
                 if c.execute("SELECT 1 FROM requests WHERE state='pending' LIMIT 1").fetchone():raise InputError("Другой запрос уже выполняется.")
                 if not self.key or model not in self.models:raise InputError("Сначала выбери модель в настройках.")
                 # Reuse the same bounded context, never notes or different-model history.
@@ -426,9 +513,8 @@ class App:
             answer=self.provider(key,"/chat/completions",{"model":model,"messages":messages,
                 "max_tokens":1500,"stream":False})["choices"][0]["message"]["content"]
             if not isinstance(answer,str) or not answer.strip(): raise ValueError("No reply")
-        except Exception:
-            with self.store.db() as c:
-                c.execute("UPDATE requests SET state='unknown' WHERE id=?",(ident,))
+        except Exception as exc:
+            self.mark_unknown(ident,None,exc)
             return {"state":"unknown","answer":None}
         self._save_completed(ident,model,prompt,answer)
         return {"state":"done","answer":answer}
@@ -455,6 +541,24 @@ def make_handler(app):
         def api_ok(self):
             return self.allowed() and secrets.compare_digest(self.headers.get("X-Tenreisia",""),app.token)
 
+        def stream_events(self,ident):
+            if not app.listeners.acquire(blocking=False):
+                return self.respond(503,{"error":"Используй локальное восстановление."})
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type","application/x-ndjson; charset=utf-8")
+                self.send_header("Cache-Control","no-store")
+                self.send_header("X-Content-Type-Options","nosniff")
+                self.send_header("Connection","close")
+                self.end_headers()
+                self.close_connection=True
+                self.connection.settimeout(15)
+                for update in app.request_updates(ident):
+                    self.wfile.write((json.dumps(update,ensure_ascii=False)+"\n").encode())
+                    self.wfile.flush()
+            except (OSError,ConnectionError):pass
+            finally:app.listeners.release()
+
         def do_GET(self):
             if not self.allowed(): return self.respond(403,{"error":"Недопустимый адрес."})
             route=self.path.split("?")[0]
@@ -469,6 +573,13 @@ def make_handler(app):
             if route in static:
                 f,ct=static[route]; return self.respond(200,(ROOT/"web"/f).read_bytes(),ct)
             if not self.api_ok(): return self.respond(403,{"error":"Нет доступа."})
+            if route=="/api/chat-events":
+                try:
+                    query=urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                    ident=field(query.get("request_id",[""])[0],80)
+                except (InputError,ValueError):return self.respond(400,{"error":"Неверный запрос."})
+                return self.stream_events(ident)
+            if route=="/api/cloud-diagnostic":return self.respond(200,app.cloud_state()["diagnostic"])
             if route=="/api/state": return self.respond(200,{**app.store.state(),"cloud":app.cloud_state(),"desktop":app.desktop.status()})
             if route=="/api/desktop/status":return self.respond(200,app.desktop.status())
             return self.respond(404,{"error":"Не найдено."})
@@ -489,6 +600,8 @@ def make_handler(app):
                         "/api/send-direct":lambda:app.send_direct(obj),
                         "/api/start-stream":lambda:app.start_stream(obj),
                         "/api/request-status":lambda:app.stream_status(obj),
+                        "/api/seal-missing":lambda:app.seal_missing(obj),
+                        "/api/cloud-check":app.check_cloud,
                         "/api/chat-view":lambda:app.store.save_chat_setting("chat_view",obj,chat_preferences.view),
                         "/api/chat-reading":lambda:app.store.save_chat_setting("chat_reading",obj,chat_preferences.reading),
                         "/api/avatar-size":lambda:app.store.save_avatar_size(obj),

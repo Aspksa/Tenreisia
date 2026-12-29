@@ -40,11 +40,25 @@ function renderCloud(){
   $("model").replaceChildren();$("model").append(el("option","",state.cloud.connected?"Выбери модель":"Не подключена"));$("model").firstChild.value="";
   state.cloud.models.forEach(m=>{const o=el("option","",m.id);o.value=m.id;$("model").append(o);});
   $("model").value=state.cloud.models.some(m=>m.id===modelId)?modelId:"";$("disconnect").disabled=!state.cloud.connected;
+  renderDiagnostic();
   syncSendState();
   const newConnection=String(state.cloud.connected);
   if($("chat-panel").dataset.connected!==newConnection)$("cloud-key-details").open=!state.cloud.connected;
   $("chat-panel").dataset.connected=newConnection;
 }
+let diagnosticChecking=false;
+function renderDiagnostic(){
+  const d=state.cloud.diagnostic;
+  const label=d?.message||"Подключение ещё не проверено.";
+  $("cloud-diagnostic-status").textContent=label+(Number.isInteger(d?.elapsed_ms)?" · "+d.elapsed_ms+" мс":"");
+  $("cloud-check").disabled=!state.cloud.connected||sending||diagnosticChecking;
+}
+$("cloud-check").onclick=async()=>{
+  if(sending||!state.cloud.connected||diagnosticChecking)return;
+  diagnosticChecking=true;$("cloud-check").disabled=true;$("cloud-diagnostic-status").textContent="Проверяю каталог…";
+  try{state.cloud.diagnostic=await api("cloud-check",{});}catch(err){$("cloud-error").textContent=err.message;}
+  finally{diagnosticChecking=false;renderDiagnostic();}
+};
 let timelineKey="",chatOpened=false,chatScroll=0,chatAtBottom=true,knownMessages=new Set();
 function formatInline(parent,source){
   // A deliberately small text-only markup subset. Never interpret HTML or arbitrary URLs.
@@ -167,7 +181,7 @@ function renderMessages(){
 }
 async function refresh(first=false){state=await api("state");if(first){$("draft").value=state.draft;avatarPosition=state.avatar_position||{x:1,y:1};chatWindow=state.chat_geometry||{...DEFAULT_CHAT_WINDOW};modelId=state.cloud.selected_model||"";chatView={...DEFAULT_CHAT_VIEW,...(state.chat_view||{})};readingPosition=state.chat_reading||{bottom:true,message_id:0,offset:0};readingReady=true;applyChatView();}avatarPrefs=state.avatar_preferences||avatarPrefs;desktopActive=!!state.desktop?.active;renderCategories();renderNotes();renderCloud();renderMessages();renderAvatar();
   if(first){resizeDraft();recoverLatest(state.latest_request);}
-  if(state.uncertain)$("chat-warning").textContent="Есть запросы с неизвестным результатом. Автоповтор отключён.";
+  if(state.uncertain&&!sending&&!first)$("chat-warning").textContent="Есть запросы с неизвестным результатом. Автоповтор отключён.";
 }
 function openNote(n){editing=n?.id||null;$("note-heading").textContent=n?"Редактировать запись":"Новая запись";$("note-title").value=n?.title||"";$("note-body").value=n?.body||"";$("note-error").textContent="";$("note-category").replaceChildren(...state.categories.map(c=>{const o=el("option","",c);o.value=c;return o;}));$("note-category").value=n?.category||section||state.categories[0];$("delete-note").hidden=!n;$("note-dialog").showModal();$("note-title").focus();}
 let avatarPosition={x:1,y:1},avatarPrefs={pose:"classic",size:240,opacity:100,particles:25,motion:true,quality:"hd",glow:false,shimmer:false,petals:false,float:false,pulse:true,locked:false,profiles:{}},desktopActive=false,drag=null,suppressClick=false,avatarRevision=0,avatarQueue=Promise.resolve(),longPressTimer=null,blockDialogClick=false;
@@ -581,7 +595,7 @@ $("cloud-form").onsubmit=async e=>{
   $("connect").disabled=true;$("cloud-error").textContent="Загружаем каталог…";
   const key=$("api-key").value;$("api-key").value="";
   try{await modelQueue.catch(()=>{});state.cloud=await api("connect",{key});modelId=state.cloud.selected_model||"";renderCloud();renderMessages();$("cloud-error").textContent="Каталог загружен. Выбери модель.";}
-  catch(err){$("cloud-error").textContent=err.message;}finally{$("connect").disabled=false;}
+  catch(err){$("cloud-error").textContent=err.message;try{state.cloud.diagnostic=await api("cloud-diagnostic");renderDiagnostic();}catch{}}finally{$("connect").disabled=false;}
 };
 $("disconnect").onclick=async()=>{if(sending)return;try{await modelQueue.catch(()=>{});state.cloud=await api("disconnect",{});modelId="";renderCloud();renderMessages();$("cloud-error").textContent="Cloud.ru отключён.";}catch(err){$("cloud-error").textContent=err.message;}};
 let modelQueue=Promise.resolve(),modelChangeRevision=0;
@@ -592,8 +606,16 @@ $("model").onchange=e=>{
   }).catch(err=>{if(revision===modelChangeRevision){$("cloud-error").textContent=err.message;}});
 };
 let liveRequest=null,activeRequestId="",pollTimer=null,pollEpoch=0;
+const pendingKey="tenreisia.active-request.v1";
+function rememberedRequest(){
+  try{const id=localStorage.getItem(pendingKey);return id&&/^[a-zA-Z0-9_-]{1,80}$/.test(id)?id:"";}catch{return "";}
+}
+function rememberRequest(id){localStorage.setItem(pendingKey,id);}
+function forgetRequest(id){try{if(rememberedRequest()===id)localStorage.removeItem(pendingKey);}catch{}}
+function currentRequest(id,epoch){return epoch===pollEpoch&&activeRequestId===id;}
+
 function setSending(value){
-  sending=value;chat.dataset.sending=String(value);syncSendState();renderAvatarEffects();
+  sending=value;chat.dataset.sending=String(value);syncSendState();renderDiagnostic();renderAvatarEffects();
 }
 function renderLive(){
   const target=$("messages");
@@ -649,59 +671,125 @@ async function finishStream(request,epoch){
   }
   if(epoch!==pollEpoch)return;
   if($("draft").value.trim()===request.prompt&&state.draft===""){$("draft").value="";resizeDraft();}
-  activeRequestId="";setSending(false);renderCloud();
+  forgetRequest(request.id);activeRequestId="";setSending(false);renderCloud();
   $("chat-warning").textContent=state.uncertain?"Есть запросы с неизвестным результатом.":"";
+  if(state.latest_request?.state==="pending")recoverLatest(state.latest_request);
+}
+async function acceptStatus(r,id,epoch){
+  if(!currentRequest(id,epoch))return true;
+  if(r.id!==id)throw Error("Неверный идентификатор ответа.");
+  if(r.state==="done"){await finishStream(r,epoch);return true;}
+  if(r.state==="pending"){
+    setLive(r);$("chat-warning").textContent="Тэнрейсия готовит ответ…";return false;
+  }
+  if(r.state==="unknown"){
+    setLive(r);forgetRequest(id);activeRequestId="";setSending(false);
+    $("chat-warning").textContent=(r.diagnostic||"Ответ прерван.")+" Повторный запрос не отправлен.";
+    try{state.cloud.diagnostic=await api("cloud-diagnostic");renderDiagnostic();}catch{}
+    return true;
+  }
+  if(r.state==="sealed"){
+    clearLive();forgetRequest(id);activeRequestId="";setSending(false);
+    $("chat-warning").textContent="Запрос не был принят. Поздняя отправка заблокирована. Новый запрос только вручную.";
+    return true;
+  }
+  if(r.state!=="missing")throw Error("Неизвестный статус.");
+  return false;
+}
+async function watchEvents(id,epoch){
+  if(!currentRequest(id,epoch))return;
+  let reader=null,controller=new AbortController(),timer=null;
+  function deadline(){clearTimeout(timer);timer=setTimeout(()=>controller.abort(),22000);}
+  try{
+    deadline();
+    const response=await fetch("/api/chat-events?request_id="+encodeURIComponent(id),{
+      headers:{"X-Tenreisia":token},cache:"no-store",signal:controller.signal});
+    if(!response.ok||!response.body)throw Error("Поток недоступен.");
+    reader=response.body.getReader();
+    const decoder=new TextDecoder();let buffer="";
+    while(currentRequest(id,epoch)){
+      const {done,value}=await reader.read();
+      if(done)break;
+      deadline();buffer+=decoder.decode(value,{stream:true});
+      if(buffer.length>1500000)throw Error("Слишком большой пакет.");
+      let nl;
+      while((nl=buffer.indexOf("\n"))>=0){
+        const line=buffer.slice(0,nl);buffer=buffer.slice(nl+1);
+        if(!line)continue;
+        const r=JSON.parse(line);
+        if(r.heartbeat)continue;
+        if(r.state==="missing"){schedulePoll(id,epoch,400);return;}
+        if(await acceptStatus(r,id,epoch))return;
+      }
+    }
+    if(currentRequest(id,epoch))throw Error("Поток прерван.");
+  }catch{
+    if(currentRequest(id,epoch)){
+      $("chat-warning").textContent="Восстанавливаю сохранённый ответ…";
+      schedulePoll(id,epoch,100);
+    }
+  }finally{clearTimeout(timer);controller.abort();if(reader)try{await reader.cancel();}catch{}}
 }
 async function pollRequest(id,epoch,missing=0){
-  if(epoch!==pollEpoch||activeRequestId!==id)return;
+  if(!currentRequest(id,epoch))return;
   try{
-    const r=await api("request-status",{request_id:id});
-    if(epoch!==pollEpoch)return;
-    if(r.state==="done"){await finishStream(r,epoch);return;}
-    if(r.state==="pending"){
-      setLive(r);$("chat-warning").textContent="Тэнрейсия готовит ответ…";schedulePoll(id,epoch,240);return;
+    let r=await api("request-status",{request_id:id});
+    if(!currentRequest(id,epoch))return;
+    if(r.state==="missing"){
+      if(missing<3){schedulePoll(id,epoch,700,missing+1);return;}
+      // Atomic local seal: a delayed original POST cannot start generation after this.
+      r=await api("seal-missing",{request_id:id});
     }
-    if(r.state==="unknown"){
-      setLive(r);activeRequestId="";setSending(false);$("chat-warning").textContent="Ответ прерван. Повторный запрос не отправлен.";return;
-    }
-    if(r.state==="missing"&&missing<3){schedulePoll(id,epoch,700,missing+1);return;}
-    clearLive();activeRequestId="";setSending(false);$("chat-warning").textContent="Запрос не найден в локальном журнале. Повторная отправка только вручную.";
+    if(await acceptStatus(r,id,epoch))return;
+    schedulePoll(id,epoch,240);
   }catch{
-    if(epoch!==pollEpoch)return;
+    if(!currentRequest(id,epoch))return;
     $("chat-warning").textContent="Связь прервалась. Проверяю сохранённый результат…";
     schedulePoll(id,epoch,1200,missing);
   }
 }
 function recoverLatest(request){
-  if(!request)return;
-  if(request.state==="pending"){
-    activeRequestId=request.id;const epoch=++pollEpoch;setSending(true);setLive(request);
-    $("chat-warning").textContent="Восстанавливаю текущий ответ…";schedulePoll(request.id,epoch,100);
-  }else if(request.state==="unknown"){
-    setLive(request);$("chat-warning").textContent="Предыдущий ответ не подтверждён. Автоповтор отключён.";
+  const saved=rememberedRequest();
+  const id=request?.state==="pending"?request.id:saved;
+  if(id){
+    if(activeRequestId===id&&sending)return;
+    activeRequestId=id;const epoch=++pollEpoch;setSending(true);
+    if(request?.id===id)setLive(request);
+    $("chat-warning").textContent="Восстанавливаю текущий ответ…";watchEvents(id,epoch);
+  }else if(request?.state==="unknown"){
+    setLive(request);$("chat-warning").textContent=(request.diagnostic||"Предыдущий ответ не подтверждён.")+" Автоповтор отключён.";
   }
 }
-$("send").onclick=async()=>{
+async function sendOnce(){
   if(sending||$("send").disabled)return;
+  if(rememberedRequest()){recoverLatest(state.latest_request);return;}
   const text=$("draft").value.trim(),model=modelId,id=crypto.randomUUID(),epoch=++pollEpoch;
+  try{rememberRequest(id);}catch{$("chat-warning").textContent="Не удалось сохранить ID запроса. Разреши локальное хранилище браузера.";return;}
   activeRequestId=id;setSending(true);
   setLive({id,prompt:text,answer:"",model,state:"pending",created:new Date().toISOString()});
   $("chat-warning").textContent="Тэнрейсия готовит ответ…";
   try{
     await saveDraft();
     const r=await api("start-stream",{text,model,request_id:id,send_action:true});
-    if(epoch!==pollEpoch)return;
-    if(r.state==="done"){await finishStream(r,epoch);return;}
-    if(r.state==="unknown"){setLive(r);setSending(false);activeRequestId="";$("chat-warning").textContent="Ответ не подтверждён. Повторный запрос не отправлен.";return;}
-    setLive(r);schedulePoll(id,epoch,120);
+    if(!currentRequest(id,epoch))return;
+    if(await acceptStatus(r,id,epoch))return;
+    watchEvents(id,epoch);
   }catch(err){
-    if(epoch!==pollEpoch)return;
+    if(!currentRequest(id,epoch))return;
     if(err.status===400||err.status===403){
-      clearLive();activeRequestId="";setSending(false);$("chat-warning").textContent=err.message;
+      clearLive();forgetRequest(id);activeRequestId="";setSending(false);$("chat-warning").textContent=err.message;
       try{await refresh();recoverLatest(state.latest_request);}catch{}
     }else{
-      $("chat-warning").textContent="Проверяю состояние запроса. Повторной отправки не будет.";schedulePoll(id,epoch,400);
+      $("chat-warning").textContent="Проверяю состояние запроса. Повторной отправки не будет.";watchEvents(id,epoch);
     }
   }
+}
+$("send").onclick=async()=>{
+  if(sending||$("send").disabled)return;
+  if(navigator.locks){
+    await navigator.locks.request("tenreisia-send",{ifAvailable:true},async lock=>{
+      if(lock)await sendOnce();else $("chat-warning").textContent="Запрос уже отправляется из другого окна.";
+    });
+  }else await sendOnce();
 };
 refresh(true).then(()=>{if(new URLSearchParams(location.search).get("chat")==="1")toggleChat(true);}).catch(e=>toast(e.message));
