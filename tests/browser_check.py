@@ -12,7 +12,7 @@ def provider(key,path,body=None):
     if path=="/models":return {"data":[{"id":"test-model"}]}
     assert body["messages"][-1]["content"]=="Привет"
     time.sleep(.8)
-    return {"choices":[{"message":{"content":"Привет. Готова помочь."}}]}
+    return {"choices":[{"message":{"content":"Привет. **Готова помочь.**\n\n# Вечер во дворце\n\n*Тихий свет фонарей.*\n\n- Первый пункт\n- Второй пункт\n\n> Прямой разговор\n\n<iframe src=x></iframe>"}}]}
 with tempfile.TemporaryDirectory() as temp:
     app=server.App(Path(temp)/"db.sqlite3",provider)
     with server.ThreadingHTTPServer(("127.0.0.1",0),server.make_handler(app)) as srv:
@@ -127,7 +127,14 @@ with tempfile.TemporaryDirectory() as temp:
                 assert "Локальная заметка" not in p.locator("#preview-text").inner_text()
                 p.locator("#approve").click();expect(p.locator("#portrait-close")).to_have_class("avatar ai-working");expect(p.locator(".message.assistant")).to_contain_text("Готова помочь")
                 if os.getenv("OPEN_SCREENSHOT"):p.screenshot(path=os.environ["OPEN_SCREENSHOT"],full_page=True)
-                p.reload();p.locator("#open-chat").click();expect(p.locator(".message.assistant")).to_contain_text("Готова помочь");p.locator("#close-chat").click()
+                p.reload();p.locator("#open-chat").click();expect(p.locator(".message.assistant")).to_contain_text("Готова помочь")
+                expect(p.locator(".message.assistant strong")).to_have_text("Готова помочь.")
+                expect(p.locator(".message-heading")).to_have_text("Вечер во дворце")
+                expect(p.locator(".message-list li")).to_have_count(2)
+                expect(p.locator(".message-quote")).to_have_text("Прямой разговор")
+                expect(p.locator(".message.assistant iframe")).to_have_count(0)
+                expect(p.locator(".message.assistant")).to_contain_text("<iframe src=x></iframe>")
+                p.locator("#close-chat").click()
                 for width in (390,320,1440):
                     p.set_viewport_size({"width":width,"height":900})
                     assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth"),width
