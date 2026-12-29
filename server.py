@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 import uuid
 import webbrowser
+import avatar_preferences
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parent
@@ -70,6 +71,8 @@ class Store:
                 messages=[dict(r) for r in c.execute("SELECT * FROM messages ORDER BY id DESC LIMIT 200")][::-1],
                 avatar_position=self.avatar_position(c),
                 avatar_size=self.avatar_size(c),
+                avatar_preferences=avatar_preferences.read_connection(c),
+                avatar_sizes=list(avatar_preferences.SIZES),
                 message_count=c.execute("SELECT count(*) FROM messages").fetchone()[0],
                 draft=(c.execute("SELECT value FROM settings WHERE key='draft'").fetchone() or [""])[0],
                 uncertain=c.execute("SELECT count(*) FROM requests WHERE state='unknown'").fetchone()[0],
@@ -97,8 +100,15 @@ class Store:
         size=data.get("size")
         if size not in ("small","normal","large"):raise InputError("Неверный размер аватара.")
         with self.db() as c:
-            c.execute("INSERT INTO settings VALUES('avatar_size',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(size,))
+            prefs=avatar_preferences.read_connection(c)
+            avatar_preferences.save_connection(c,{**prefs,"size":avatar_preferences.LEGACY[size]})
         return {"size":size}
+
+    def save_avatar_preferences(self,data):
+        try:
+            with self.db() as c:return avatar_preferences.save_connection(c,data)
+        except ValueError as exc:
+            raise InputError(str(exc)) from exc
 
     def savedraft(self, text):
         text = field(text, 12000, allow_empty=True)
@@ -332,6 +342,7 @@ def make_handler(app):
                         "/api/draft":lambda:app.store.savedraft(obj.get("text")),
                         "/api/avatar-position":lambda:app.store.save_avatar_position(obj),
                         "/api/avatar-size":lambda:app.store.save_avatar_size(obj),
+                        "/api/avatar-preferences":lambda:app.store.save_avatar_preferences(obj),
                         "/api/desktop/show":lambda:app.desktop.show(self.server.server_port),
                         "/api/desktop/hide":app.desktop.hide,
                         "/api/connect":lambda:app.connect(obj.get("key")),

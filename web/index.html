@@ -8,10 +8,10 @@
 <div class="intro"><div class="eyebrow"><span class="line"></span> ТВОЯ БАЗА ЗНАНИЙ</div><h1 id="workspace-title">Пространство знаний</h1><p>Храни важное. Возвращайся к идеям. Создавай собственную историю.</p></div>
 <div class="stats"><div><span>Заметки</span><strong id="noteCount">0</strong><small>в локальной базе</small></div><div><span>Разделы</span><strong id="categoryCount">6</strong><small>для твоих знаний</small></div><div><span>Диалог</span><strong id="messageCount">0</strong><small>сохранённых сообщений</small></div></div>
 <div class="collection"><div class="collection-top"><div><h2 id="list-title">Записи</h2><p id="list-label">Все разделы</p></div><button class="primary" id="new-note">＋ Запись</button></div><label class="search"><span>⌕</span><input id="search" placeholder="Поиск по названию и тексту" aria-label="Поиск"></label><div id="notes" class="notes"></div></div>
-<footer>Tenreisia <span>·</span> v0.5 <span>·</span> Локальная веб-версия</footer></section>
+<footer>Tenreisia <span>·</span> v0.6 <span>·</span> Локальная веб-версия</footer></section>
 <aside class="empress-panel" id="empress-panel" aria-label="Тэнрейсия">
 <button id="open-chat" class="empress-launch" aria-controls="chat-panel" aria-expanded="false" aria-label="Открыть чат с Тэнрейсией; правая кнопка — настройки" aria-haspopup="dialog">
-<div class="portrait-frame"><img src="/empress.webp" alt="Тэнрейсия — черноволосая императрица-лисица в золотом одеянии" draggable="false"></div>
+<div class="portrait-frame avatar-art"><div class="avatar-figure"><img class="portrait-main" src="/empress.webp" alt="Тэнрейсия — черноволосая императрица-лисица в золотом одеянии" draggable="false"><img class="hair-layer hair-left" src="/empress.webp" alt="" aria-hidden="true" draggable="false"><img class="hair-layer hair-right" src="/empress.webp" alt="" aria-hidden="true" draggable="false"></div><div class="avatar-particles" aria-hidden="true"></div></div>
 </button>
 </aside>
 <dialog class="chat" id="chat-panel" aria-label="Чат с Тэнрейсией"><div class="chat-head"><button class="avatar" id="portrait-close" aria-label="Свернуть чат"><img src="/empress.webp" alt=""></button><div><h2>Тэнрейсия</h2><p id="cloud-status">Модель не подключена</p></div><button id="chat-settings" class="icon" aria-label="Настроить модель">⋯</button><button id="close-chat" class="icon close-chat" aria-label="Закрыть чат">×</button></div><div class="chat-body" id="messages"><div class="welcome"><div class="crest">✦</div><h3>Добро пожаловать.</h3><p>Здесь будет наш разговор. Подключи модель Cloud.ru, чтобы начать общение.</p><button id="welcome-settings" class="secondary">Подключить модель</button></div></div>
@@ -19,8 +19,14 @@
 </main>
 <dialog id="avatar-dialog" class="avatar-settings" aria-labelledby="avatar-title">
 <header><h2 id="avatar-title">Аватар</h2><button class="icon" data-close="avatar-dialog" aria-label="Закрыть настройки аватара">×</button></header>
-<div class="avatar-settings-preview"><img src="/empress.webp" alt="Портрет Тэнрейсии"></div>
-<div class="avatar-settings-section"><span>Размер</span><div class="size-options" role="group" aria-label="Размер аватара"><button data-avatar-size="small" aria-pressed="false">Маленький</button><button data-avatar-size="normal" aria-pressed="false">Обычный</button><button data-avatar-size="large" aria-pressed="false">Крупный</button></div></div>
+<div class="avatar-settings-preview"><div class="preview-art avatar-art"><div class="avatar-figure"><img class="portrait-main" src="/empress.webp" alt="Предпросмотр портрета"><img class="hair-layer hair-left" src="/empress.webp" alt="" aria-hidden="true"><img class="hair-layer hair-right" src="/empress.webp" alt="" aria-hidden="true"></div><div class="avatar-particles" aria-hidden="true"></div></div><div class="preview-caption"><span>ПРЕДПРОСМОТР</span><small>Без потери качества · 1254 × 1254</small></div></div>
+<div class="avatar-controls">
+<label class="slider-label" for="avatar-size-range"><span>Размер</span><output id="avatar-size-value">240</output></label><input id="avatar-size-range" type="range" min="0" max="9" value="4" step="1" aria-label="Размер аватара">
+<label class="slider-label" for="avatar-opacity"><span>Непрозрачность</span><output id="avatar-opacity-value">100%</output></label><input id="avatar-opacity" type="range" min="30" max="100" step="1" value="100" aria-label="Непрозрачность аватара">
+<label class="slider-label" for="avatar-particles"><span>Золотые частицы</span><output id="avatar-particles-value">25%</output></label><input id="avatar-particles" type="range" min="0" max="100" step="1" value="25" aria-label="Интенсивность частиц">
+<label class="motion-control"><span>Плавное движение<small>Дыхание и лёгкое колыхание волос</small></span><input id="avatar-motion" type="checkbox" checked></label>
+<div class="avatar-save-indicator" id="avatar-save-state" role="status">Сохранено локально</div>
+</div>
 <div class="avatar-settings-actions"><button id="reset-avatar" class="secondary">Сбросить положение</button><button id="desktop-launch" class="secondary" hidden>На рабочий стол</button><button id="desktop-return" class="secondary" hidden>Вернуть на сайт</button></div>
 <p class="avatar-settings-hint">Нажатие открывает чат. Перетаскивание перемещает аватар.</p>
 <div class="actions"><button class="primary" data-close="avatar-dialog">Готово</button></div>

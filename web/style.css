@@ -113,3 +113,40 @@ dialog.avatar-settings{width:min(420px,calc(100vw - 28px));padding:22px;border-r
 .avatar-settings-actions{display:grid;gap:8px;margin:17px 0}
 .avatar-settings-hint{font-size:11px;color:var(--muted);line-height:1.55}
 @media(max-width:670px){.empress-panel[data-size="small"]{width:110px}.empress-panel[data-size="normal"]{width:145px}.empress-panel[data-size="large"]{width:190px}}
+/* v0.6: a lossless portrait, live preview and understated motion. */
+.empress-panel{width:var(--avatar-width,240px)}
+.avatar-art{position:relative;isolation:isolate;width:100%;aspect-ratio:1/1;overflow:visible}
+.avatar-figure{position:absolute;inset:0;opacity:var(--portrait-opacity,1);transform-origin:50% 88%}
+.avatar-art .portrait-main{display:block;width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 5px 13px #0005);transform:none}
+.avatar-figure .hair-layer{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;filter:none!important;opacity:0}
+.hair-left{clip-path:polygon(5% 63%,26% 47%,44% 50%,35% 77%,11% 85%);mask-image:radial-gradient(ellipse at 23% 68%,#000 0%,#0009 35%,transparent 72%);transform-origin:37% 45%}
+.hair-right{clip-path:polygon(55% 48%,73% 49%,95% 69%,91% 87%,60% 83%);mask-image:radial-gradient(ellipse at 77% 69%,#000 0%,#0009 35%,transparent 72%);transform-origin:63% 45%}
+.avatar-particles{position:absolute;inset:0;pointer-events:none;opacity:calc(var(--portrait-opacity,1) * var(--particle-strength,.5));z-index:-1}
+.avatar-particles i{position:absolute;left:var(--x);top:var(--y);width:var(--spark-size);height:var(--spark-size);border-radius:50%;background:#ffdf91;box-shadow:0 0 7px 1px #e6ad5c88;animation:gold-drift var(--duration) var(--delay) ease-in-out infinite}
+@keyframes empress-breathe{0%,100%{transform:translateY(0) scaleY(1)}50%{transform:translateY(-1.5px) scaleY(1.012)}}
+@keyframes hair-left-sway{0%,100%{transform:translateX(-.6px) skewX(-.45deg)}50%{transform:translateX(1px) skewX(.45deg)}}
+@keyframes hair-right-sway{0%,100%{transform:translateX(.6px) skewX(.4deg)}50%{transform:translateX(-1px) skewX(-.4deg)}}
+@keyframes gold-drift{0%,100%{transform:translateY(3px) scale(.8);opacity:.28}50%{transform:translateY(-7px) scale(1.1);opacity:.9}}
+.avatar-art[data-motion="true"] .avatar-figure{animation:empress-breathe 6.8s ease-in-out infinite}
+.avatar-art[data-motion="true"] .hair-layer{opacity:.55}
+.avatar-art[data-motion="true"] .hair-left{animation:hair-left-sway 5.2s ease-in-out infinite}
+.avatar-art[data-motion="true"] .hair-right{animation:hair-right-sway 6.3s ease-in-out infinite}
+.avatar-art[data-motion="false"] .avatar-particles i{animation:none}
+.empress-panel.dragging .avatar-art *{animation-play-state:paused!important}
+.avatar-settings{padding:22px}
+.avatar-settings-preview{height:184px;display:flex;flex-direction:column;justify-content:center;align-items:center;margin:0 0 14px;gap:3px;background:radial-gradient(ellipse,#61472b25,transparent 70%);border:1px solid #34313a;border-radius:12px}
+.preview-art{width:var(--preview-width,140px);max-height:160px;aspect-ratio:1/1}
+.preview-art .avatar-figure{overflow:visible}
+.preview-caption{display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--gold2);font-size:9px;letter-spacing:1.6px}
+.preview-caption small{letter-spacing:0;font-size:10px;color:var(--muted)}
+.avatar-controls{display:flex;flex-direction:column;gap:5px}
+.avatar-controls .slider-label{display:flex;align-items:center;justify-content:space-between;margin:9px 0 0;color:var(--text);font-size:13px}
+.avatar-controls output{font-size:12px;color:var(--gold);font-variant-numeric:tabular-nums}
+.avatar-controls input[type="range"]{display:block;height:18px;padding:0;width:100%;accent-color:var(--gold);border:none;cursor:pointer;background:transparent}
+.avatar-controls .motion-control{display:flex;justify-content:space-between;align-items:center;margin:11px 0 4px;color:var(--text);gap:10px}
+.motion-control small{display:block;margin-top:3px;font-size:11px;color:var(--muted)}
+.motion-control input{width:18px;height:18px;margin:0;accent-color:var(--gold)}
+.avatar-save-indicator{font-size:11px;color:#a8bd9b;text-align:right}
+.avatar-settings-actions{margin-top:12px}
+@media(max-width:670px){.empress-panel{width:min(70vw,var(--avatar-mobile-width,145px))}.avatar-settings-preview{height:155px}.preview-art{width:min(130px,var(--preview-width,116px))}dialog.avatar-settings{padding:16px}}
+@media(prefers-reduced-motion:reduce){.avatar-art *{animation:none!important}.avatar-figure .hair-layer{opacity:0!important}}

@@ -28,6 +28,21 @@ class AvatarTests(unittest.TestCase):
             with self.assertRaises(server.InputError):store.save_avatar_size({"size":"invalid"})
             self.assertEqual(store.state()["avatar_size"],"small")
 
+    def test_visual_preferences_persist_and_validate(self):
+        import avatar_preferences as prefs
+        with tempfile.TemporaryDirectory() as d:
+            data=Path(d);db=data/"tenreisia.sqlite3";store=server.Store(db)
+            store.save_avatar_size({"size":"large"})
+            self.assertEqual(store.state()["avatar_preferences"]["size"],320)
+            value={"size":400,"opacity":48,"particles":73,"motion":False}
+            self.assertEqual(store.save_avatar_preferences(value),value)
+            self.assertEqual(prefs.read_path(db),value)
+            self.assertEqual(server.Store(db).state()["avatar_preferences"],value)
+            for bad in ({**value,"size":999},{**value,"opacity":0},{**value,"particles":101},{**value,"motion":"true"}):
+                with self.assertRaises(server.InputError):store.save_avatar_preferences(bad)
+            self.assertEqual(prefs.read_path(db),value)
+            self.assertTrue(all((Path(desktop_avatar.__file__).parent/"web"/desktop_avatar.asset_name(n)).is_file() for n in prefs.SIZES))
+
     def test_multimonitor_native_position(self):
         bounds=(-1920,-200,1920,1080)
         self.assertEqual(desktop_avatar.clamp_position(-5000,-1000,bounds),(-2115,-395))
