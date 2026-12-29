@@ -52,6 +52,7 @@
 <button type="button" role="tab" id="avatar-tab-behavior" aria-controls="avatar-behavior" aria-selected="false" tabindex="-1">Поведение</button>
 </div>
 <div class="avatar-controls" id="avatar-look" role="tabpanel" aria-labelledby="avatar-tab-look">
+<details class="pose-gallery" id="pose-gallery"><summary><span>Галерея образов</span><small id="pose-selected">Оригинал</small></summary><div id="pose-grid" class="pose-grid" aria-label="Образы императрицы"></div></details>
 <label for="avatar-quality">Качество изображения</label><select id="avatar-quality"><option value="hd">HD · оригинал 1254 px</option><option value="balanced">Экономичный · 440 px</option></select>
 <label class="slider-label" for="avatar-size-range"><span>Размер</span><output id="avatar-size-value">240</output></label><input id="avatar-size-range" type="range" min="0" max="9" value="4" step="1" aria-label="Размер аватара">
 <label class="slider-label" for="avatar-opacity"><span>Непрозрачность</span><output id="avatar-opacity-value">100%</output></label><input id="avatar-opacity" type="range" min="30" max="100" step="1" value="100" aria-label="Непрозрачность аватара">

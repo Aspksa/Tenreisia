@@ -3,11 +3,12 @@ from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
+from avatar_catalog import BY_ID
 
 SIZES=(160,180,200,220,240,280,320,360,400,440)
 LEGACY={"small":180,"normal":240,"large":320}
 DEFAULT={"size":240,"opacity":100,"particles":25,"motion":True}
-EXTRAS={"quality":"hd","glow":False,"shimmer":False,"petals":False,"float":False,"pulse":True,"locked":False}
+EXTRAS={"pose":"classic","quality":"hd","glow":False,"shimmer":False,"petals":False,"float":False,"pulse":True,"locked":False}
 PRESETS={
     "classic":{"particles":0,"motion":False,"glow":False,"shimmer":False,"petals":False,"float":False,"pulse":False},
     "living":{"particles":25,"motion":True,"glow":False,"shimmer":False,"petals":False,"float":False,"pulse":True},
@@ -28,6 +29,8 @@ def validate_appearance(value):
         val=value.get(key,default)
         if key=="quality":
             if val not in ("hd","balanced"):raise ValueError("Неверное качество изображения.")
+        elif key=="pose":
+            if not isinstance(val,str) or val not in BY_ID:raise ValueError("Неизвестная поза.")
         elif type(val) is not bool:raise ValueError("Неверный переключатель.")
         result[key]=val
     return result

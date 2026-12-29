@@ -146,7 +146,7 @@ function renderMessages(){
   if(key===timelineKey){renderLive();return;}
   timelineKey=key;
   if(!state.messages.length){
-    const w=el("div","welcome"),portrait=el("img","welcome-portrait");portrait.src="/empress.webp";portrait.alt="";
+    const w=el("div","welcome"),portrait=el("img","welcome-portrait");portrait.src=(state.avatar_catalog||[]).find(p=>p.id===avatarPrefs.pose)?.[avatarPrefs.quality]||"/empress.webp";portrait.alt="";
     w.append(portrait,el("div","welcome-eyebrow","ЛИЧНОЕ ПРОСТРАНСТВО"),el("h3","","Добро пожаловать."),el("p","",state.cloud.connected?(modelId?"Начнём разговор.":"Выбери модель в настройках."):"Подключи Cloud.ru, чтобы начать разговор."));
     if(!state.cloud.connected||!modelId){const b=el("button","secondary",state.cloud.connected?"Выбрать модель":"Подключить модель");b.onclick=openSettings;w.append(b);}target.replaceChildren(w);
   }else{
@@ -170,7 +170,7 @@ async function refresh(first=false){state=await api("state");if(first){$("draft"
   if(state.uncertain)$("chat-warning").textContent="Есть запросы с неизвестным результатом. Автоповтор отключён.";
 }
 function openNote(n){editing=n?.id||null;$("note-heading").textContent=n?"Редактировать запись":"Новая запись";$("note-title").value=n?.title||"";$("note-body").value=n?.body||"";$("note-error").textContent="";$("note-category").replaceChildren(...state.categories.map(c=>{const o=el("option","",c);o.value=c;return o;}));$("note-category").value=n?.category||section||state.categories[0];$("delete-note").hidden=!n;$("note-dialog").showModal();$("note-title").focus();}
-let avatarPosition={x:1,y:1},avatarPrefs={size:240,opacity:100,particles:25,motion:true,quality:"hd",glow:false,shimmer:false,petals:false,float:false,pulse:true,locked:false,profiles:{}},desktopActive=false,drag=null,suppressClick=false,avatarRevision=0,avatarQueue=Promise.resolve(),longPressTimer=null,blockDialogClick=false;
+let avatarPosition={x:1,y:1},avatarPrefs={pose:"classic",size:240,opacity:100,particles:25,motion:true,quality:"hd",glow:false,shimmer:false,petals:false,float:false,pulse:true,locked:false,profiles:{}},desktopActive=false,drag=null,suppressClick=false,avatarRevision=0,avatarQueue=Promise.resolve(),longPressTimer=null,blockDialogClick=false;
 const panel=$("empress-panel"),avatar=$("open-chat"),chat=$("chat-panel");
 const DEFAULT_CHAT_STYLE={theme:"graphite",font:"normal",width:"normal",cinematic:true,animate:true,fontFamily:"system",sceneFont:"serif",glow:true};
 const DEFAULT_CHAT_VIEW={...DEFAULT_CHAT_STYLE,fullscreen:false,profiles:{}};
@@ -445,7 +445,12 @@ function renderAvatarEffects(){
   panel.dataset.locked=String(avatarPrefs.locked);
   $("portrait-close").classList.toggle("ai-working",sending&&avatarPrefs.pulse);
   $("portrait-close").classList.toggle("static-working",!avatarPrefs.motion);
-  const source=avatarPrefs.quality==="balanced"?"/empress-balanced.webp":"/empress.webp";
+  const pose=(state.avatar_catalog||[]).find(p=>p.id===avatarPrefs.pose);
+  const source=pose?.[avatarPrefs.quality]||(avatarPrefs.quality==="balanced"?"/empress-balanced.webp":"/empress.webp");
+  for(const img of document.querySelectorAll("#portrait-close img,.welcome-portrait,.preview-head img")){
+    if(img.getAttribute("src")!==source)img.setAttribute("src",source);
+    img.dataset.pose=pose?.id||"classic";
+  }
   $("avatar-resolution").textContent=avatarPrefs.quality==="balanced"?"Экономичный · 440 × 440":"Оригинал · 1254 × 1254 · без потерь";
   panel.style.setProperty("--avatar-width",avatarPrefs.size+"px");
   panel.style.setProperty("--avatar-mobile-width",Math.round(avatarPrefs.size*.60)+"px");
@@ -453,6 +458,7 @@ function renderAvatarEffects(){
   preview.style.setProperty("--preview-width",Math.round(116+((avatarPrefs.size-160)/280)*62)+"px");
   for(const art of document.querySelectorAll(".avatar-art")){
     art.dataset.motion=String(avatarPrefs.motion);
+    art.dataset.pose=pose?.id||"classic";
     for(const key of ["glow","shimmer","petals","float"])art.dataset[key]=String(avatarPrefs[key]);
     art.dataset.pulse=String(avatarPrefs.pulse&&sending);
     for(const img of art.querySelectorAll("img"))if(img.getAttribute("src")!==source)img.setAttribute("src",source);
@@ -480,6 +486,18 @@ function renderAvatarEffects(){
   }
 }
 function syncAvatarControls(){
+  const grid=$("pose-grid"),catalog=state.avatar_catalog||[];
+  if(grid.childElementCount!==catalog.length){
+    grid.replaceChildren();
+    for(const pose of catalog){
+      const button=el("button","pose-card"),img=el("img"),title=el("span");
+      button.type="button";button.dataset.pose=pose.id;button.setAttribute("aria-label",pose.label);
+      img.src=pose.thumb;img.alt="";img.loading="lazy";img.decoding="async";title.textContent=pose.label;
+      button.append(img,title);button.onclick=()=>{avatarPrefs={...avatarPrefs,pose:pose.id};renderAvatar();persistAvatarPrefs();};grid.append(button);
+    }
+  }
+  for(const button of grid.children)button.setAttribute("aria-pressed",String(button.dataset.pose===avatarPrefs.pose));
+  $("pose-selected").textContent=catalog.find(p=>p.id===avatarPrefs.pose)?.label||"Оригинал";
   $("avatar-size-range").value=String(avatarSizes.indexOf(avatarPrefs.size));
   $("avatar-size-range").setAttribute("aria-valuetext",avatarPrefs.size+" пикселей");
   $("avatar-size-value").textContent=avatarPrefs.size+" px";

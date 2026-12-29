@@ -10,6 +10,7 @@ import time
 import urllib.request
 import webbrowser
 import avatar_preferences as prefs
+import avatar_catalog as gallery
 import avatar_monitors as displays
 
 SIZE=240
@@ -88,7 +89,7 @@ def main():
         return n
     size=render_size()
     image_dir=Path(__file__).resolve().parent/"web"
-    picture=tk.PhotoImage(file=str(image_dir/asset_name(size)))
+    picture=tk.PhotoImage(file=str(gallery.native_image(image_dir,args.data/"avatar-cache",appearance["pose"],size)))
     canvas=tk.Canvas(root,bg=COLOR,bd=0,highlightthickness=0,width=size+2*PAD,height=size+2*PAD,cursor="hand2")
     canvas.pack()
     portrait=canvas.create_image(size/2+PAD,size/2+PAD,image=picture)
@@ -106,7 +107,7 @@ def main():
         active_monitor=displays.monitor_at(screens,position[0]+size/2,position[1]+size/2)
         new_size=render_size()
         if new_size!=size:
-            size=new_size;picture=tk.PhotoImage(file=str(image_dir/asset_name(size)))
+            size=new_size;picture=tk.PhotoImage(file=str(gallery.native_image(image_dir,args.data/"avatar-cache",appearance["pose"],size)))
             canvas.itemconfigure(portrait,image=picture);canvas.configure(width=size+2*PAD,height=size+2*PAD)
     dragging=None;checking=False;settings=None;save_timer=None
     motion_supported=system_motion_allowed()
@@ -140,12 +141,14 @@ def main():
         nonlocal appearance,size,picture
         value=prefs.validate(value)
         old_size=size
-        appearance=value;size=render_size()
-        if old_size!=size:
-            picture=tk.PhotoImage(file=str(image_dir/asset_name(size)))
+        new_size=displays.physical_size(value["size"],active_monitor["dpi"])
+        if old_size!=new_size or appearance["pose"]!=value["pose"]:
+            new_picture=tk.PhotoImage(file=str(gallery.native_image(image_dir,args.data/"avatar-cache",value["pose"],new_size)))
+            picture=new_picture;size=new_size
             canvas.itemconfigure(portrait,image=picture)
             canvas.configure(width=size+2*PAD,height=size+2*PAD);canvas.coords(portrait,size/2+PAD,size/2+PAD)
             root.update_idletasks();move(*position)
+        appearance=value
         root.attributes("-alpha",value["opacity"]/100)
         update_particles()
         for collection,key,count,kind in ((petals,"petals",7,"petal"),(sparkles,"shimmer",5,"sparkle")):
@@ -265,14 +268,17 @@ def main():
         style_var=tk.StringVar(value="Выбрать стиль")
         profile_var=tk.StringVar(value="")
         profilebox=None
+        pose_labels={p["label"]:p["id"] for p in gallery.CATALOG}
+        pose_var=tk.StringVar(value=gallery.BY_ID[appearance["pose"]]["label"])
         def sync():
+            pose_var.set(gallery.BY_ID[appearance["pose"]]["label"])
             idx.set(prefs.SIZES.index(appearance["size"]));opacity.set(appearance["opacity"]);particle.set(appearance["particles"]);moving.set(appearance["motion"])
             for key,var in options.items():var.set(appearance[key])
             measure.set(f"{appearance['size']} px · {size} физических")
             if profilebox is not None:profilebox.configure(values=list(appearance["profiles"]))
         def changed(*unused):
             nonlocal save_timer
-            value={**appearance,"size":prefs.SIZES[idx.get()],"opacity":opacity.get(),"particles":particle.get(),"motion":bool(moving.get()),**{key:bool(var.get()) for key,var in options.items()}}
+            value={**appearance,"pose":pose_labels[pose_var.get()],"size":prefs.SIZES[idx.get()],"opacity":opacity.get(),"particles":particle.get(),"motion":bool(moving.get()),**{key:bool(var.get()) for key,var in options.items()}}
             apply_appearance(value);measure.set(f"{value['size']} px · {size} физических")
             if save_timer is not None:root.after_cancel(save_timer)
             save_timer=root.after(220,persist)
@@ -295,6 +301,9 @@ def main():
         def action(parent,text,command):
             tk.Button(parent,text=text,command=command,bg="#2c2932",fg="#ead4af",activebackground="#423831",activeforeground="#ead4af",relief="flat",font=("Segoe UI",10),padx=10,pady=4).pack(fill="x",padx=20,pady=2)
         tk.Label(look,textvariable=measure,bg="#181922",fg="#e4be7d",font=("Segoe UI",10)).pack(pady=8)
+        label(look,"Образ императрицы")
+        posebox=ttk.Combobox(look,textvariable=pose_var,values=list(pose_labels),state="readonly");posebox.pack(fill="x",padx=15,pady=3)
+        posebox.bind("<<ComboboxSelected>>",changed)
         slider(look,"Размер",idx,0,len(prefs.SIZES)-1,False);slider(look,"Непрозрачность, %",opacity,30,100)
         label(look,"PNG без потерь · масштаб под DPI монитора. HD / экономичный режим применяется в браузере.")
         labels={"Классический":"classic","Живой":"living","Императорский":"imperial","Магический":"magic"}

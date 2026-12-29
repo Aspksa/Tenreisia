@@ -18,6 +18,7 @@ import urllib.request
 import uuid
 import webbrowser
 import avatar_preferences
+import avatar_catalog
 import chat_preferences
 import chat_stream
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -90,6 +91,7 @@ class Store:
                 avatar_preferences=avatar_preferences.read_connection(c),
                 avatar_sizes=list(avatar_preferences.SIZES),
                 avatar_presets=avatar_preferences.PRESETS,
+                avatar_catalog=avatar_catalog.CATALOG,
                 message_count=c.execute("SELECT count(*) FROM messages").fetchone()[0],
                 draft=(c.execute("SELECT value FROM settings WHERE key='draft'").fetchone() or [""])[0],
                 uncertain=c.execute("SELECT count(*) FROM requests WHERE state='unknown'").fetchone()[0],
@@ -463,6 +465,7 @@ def make_handler(app):
                     "/app.js":("app.js","text/javascript; charset=utf-8"),
                     "/empress.webp":("empress.webp","image/webp"),
                     "/empress-balanced.webp":("empress-balanced.webp","image/webp")}
+            static.update(avatar_catalog.STATIC)
             if route in static:
                 f,ct=static[route]; return self.respond(200,(ROOT/"web"/f).read_bytes(),ct)
             if not self.api_ok(): return self.respond(403,{"error":"Нет доступа."})
