@@ -153,7 +153,7 @@ function renderAvatarEffects(){
         star.style.setProperty("--y",(50+Math.sin(angle)*(36+(i%4)*3))+"%");
         star.style.setProperty("--delay",(-i*.47)+"s");
         star.style.setProperty("--duration",(4.6+(i%4)*.7)+"s");
-        star.style.setProperty("--spark-size",(1.6+i%3*.65)+"px");
+        star.style.setProperty("--spark-size",(2+i%3*.9)+"px");
         layer.append(star);
       }
     }

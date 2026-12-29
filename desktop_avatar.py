@@ -112,7 +112,7 @@ def main():
         while len(particles)>count:canvas.delete(particles.pop())
         while len(particles)<count:
             item=canvas.create_oval(0,0,2,2,fill="#eac57b",outline="")
-            canvas.tag_lower(item,portrait);particles.append(item)
+            canvas.tag_raise(item,portrait);particles.append(item)
     def apply_appearance(value):
         nonlocal appearance,size,picture
         value=prefs.validate(value)

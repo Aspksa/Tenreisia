@@ -150,3 +150,6 @@ dialog.avatar-settings{width:min(420px,calc(100vw - 28px));padding:22px;border-r
 .avatar-settings-actions{margin-top:12px}
 @media(max-width:670px){.empress-panel{width:min(70vw,var(--avatar-mobile-width,145px))}.avatar-settings-preview{height:155px}.preview-art{width:min(130px,var(--preview-width,116px))}dialog.avatar-settings{padding:16px}}
 @media(prefers-reduced-motion:reduce){.avatar-art *{animation:none!important}.avatar-figure .hair-layer{opacity:0!important}}
+/* Sparks follow the outer edge, above the tails rather than hidden beneath them. */
+.avatar-art .avatar-particles{z-index:2}
+.avatar-particles i{background:#ffdf91;box-shadow:0 0 8px 1.5px #f4c67f99}
