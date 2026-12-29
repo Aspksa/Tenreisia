@@ -1,7 +1,7 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const token=document.querySelector("meta[name=tenreisia-token]").content;
-let state={notes:[],messages:[],categories:[],cloud:{models:[]},draft:""},section="",editing=null,preview=null,toastTimer,modelId="",sending=false,draftQueue=Promise.resolve();
+let state={notes:[],messages:[],categories:[],cloud:{models:[]},draft:""},section="",editing=null,toastTimer,modelId="",sending=false,draftQueue=Promise.resolve();
 async function api(path,body) {
   const r=await fetch("/api/"+path,{method:body===undefined?"GET":"POST",headers:{"X-Tenreisia":token,"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
   const data=await r.json();if(!r.ok)throw Error(data.error||"Ошибка приложения.");return data;
@@ -25,14 +25,25 @@ function renderNotes(){
   if(!notes.length){const box=el("div","empty");box.append(el("div","symbol","◇"),el("h3","",q?"Ничего не найдено":"Пока здесь тихо"),el("p","",q?"Попробуй другой запрос.":"Добавь первую запись. Она останется в твоей локальной базе."));$("notes").append(box);return;}
   for(const n of notes){const b=el("button","note-card");b.append(el("small","",n.category),el("h3","",n.title),el("p","",n.body||"Без текста"));b.onclick=()=>openNote(n);$("notes").append(b);}
 }
-function syncSendState(){$("send").disabled=sending||!state.cloud.connected||!$("model").value||!$("draft").value.trim();}
+function syncSendState(){
+  const selected=state.cloud.models.some(m=>m.id===modelId);
+  $("send").disabled=sending||!state.cloud.connected||!selected||!$("draft").value.trim();
+  $("send").title=!state.cloud.connected||!selected?"Выбери модель в настройках":"Отправить · Ctrl+Enter";
+}
 function renderCloud(){
-  $("cloud-status").textContent=state.cloud.connected?"Cloud.ru подключён":"Модель не подключена";
+  const selected=state.cloud.models.some(m=>m.id===modelId);
+  const label=selected?"Модель выбрана":state.cloud.connected?"Выбери модель в настройках":"Модель не подключена";
+  $("cloud-status").setAttribute("aria-label",label);$("cloud-status").title=label;
+  $("cloud-status").classList.toggle("ready",selected);
+  $("model-status").textContent=state.cloud.connected?"Cloud.ru подключён":"Cloud.ru не подключён";
+  $("disconnect").hidden=!state.cloud.connected;
   $("model").replaceChildren();$("model").append(el("option","",state.cloud.connected?"Выбери модель":"Не подключена"));$("model").firstChild.value="";
   state.cloud.models.forEach(m=>{const o=el("option","",m.id);o.value=m.id;$("model").append(o);});
   $("model").value=state.cloud.models.some(m=>m.id===modelId)?modelId:"";$("disconnect").disabled=!state.cloud.connected;
   syncSendState();
-  $("chat-panel").dataset.connected=String(state.cloud.connected);
+  const newConnection=String(state.cloud.connected);
+  if($("chat-panel").dataset.connected!==newConnection)$("cloud-key-details").open=!state.cloud.connected;
+  $("chat-panel").dataset.connected=newConnection;
 }
 let timelineKey="",chatOpened=false,chatScroll=0,chatAtBottom=true;
 function formatInline(parent,source){
@@ -98,7 +109,7 @@ function formatDay(m){
 }
 function messageArticle(m){
   const isUser=m.role==="user",article=el("article","message "+(isUser?"user":"assistant"));article.dataset.messageId=String(m.id);
-  const meta=el("div","message-meta"),label=el("div","label",isUser?"Ты":"Тэнрейсия"),time=el("time","message-time",messageTime(m));
+  const meta=el("div","message-meta"),label=el("div","sr-only",isUser?"Ты":"Тэнрейсия"),time=el("time","message-time",messageTime(m));
   if(m.created)time.dateTime=m.created;
   meta.append(label,time);
   const body=isUser?el("div","message-text",m.content):renderRichText(m.content);
@@ -118,13 +129,13 @@ function renderMessages(){
   const top=visible?target.getBoundingClientRect().top:0;
   const anchor=visible&&!stay?[...target.querySelectorAll(".message")].find(node=>node.getBoundingClientRect().bottom>top):null;
   const anchorId=anchor?.dataset.messageId,anchorOffset=anchor?anchor.getBoundingClientRect().top-top:0;
-  const key=JSON.stringify([state.cloud.connected,state.messages.map(m=>[m.id,m.content,m.role,m.created])]);
+  const key=JSON.stringify([state.cloud.connected,modelId,state.messages.map(m=>[m.id,m.content,m.role,m.created])]);
   if(key===timelineKey)return;
   timelineKey=key;
   if(!state.messages.length){
     const w=el("div","welcome"),portrait=el("img","welcome-portrait");portrait.src="/empress.webp";portrait.alt="";
-    w.append(portrait,el("div","welcome-eyebrow","ЛИЧНОЕ ПРОСТРАНСТВО"),el("h3","","Добро пожаловать."),el("p","",state.cloud.connected?"Выбери модель и начни разговор.":"Твоя переписка хранится на этом компьютере. Подключи модель Cloud.ru, чтобы начать общение."));
-    if(!state.cloud.connected){const b=el("button","secondary","Подключить модель");b.onclick=openSettings;w.append(b);}target.replaceChildren(w);
+    w.append(portrait,el("div","welcome-eyebrow","ЛИЧНОЕ ПРОСТРАНСТВО"),el("h3","","Добро пожаловать."),el("p","",state.cloud.connected?(modelId?"Начнём разговор.":"Выбери модель в настройках."):"Подключи Cloud.ru, чтобы начать разговор."));
+    if(!state.cloud.connected||!modelId){const b=el("button","secondary",state.cloud.connected?"Выбрать модель":"Подключить модель");b.onclick=openSettings;w.append(b);}target.replaceChildren(w);
   }else{
     const timeline=el("div","message-timeline");let day="";
     for(const m of state.messages){const next=formatDay(m);if(next&&next!==day){timeline.append(el("div","chat-day",next));day=next;}timeline.append(messageArticle(m));}
@@ -139,7 +150,7 @@ function renderMessages(){
     }
   }
 }
-async function refresh(first=false){state=await api("state");if(first){$("draft").value=state.draft;avatarPosition=state.avatar_position||{x:1,y:1};}avatarPrefs=state.avatar_preferences||avatarPrefs;desktopActive=!!state.desktop?.active;renderCategories();renderNotes();renderCloud();renderMessages();renderAvatar();
+async function refresh(first=false){state=await api("state");if(first){$("draft").value=state.draft;avatarPosition=state.avatar_position||{x:1,y:1};chatWindow=state.chat_geometry||{...DEFAULT_CHAT_WINDOW};modelId=state.cloud.selected_model||"";}avatarPrefs=state.avatar_preferences||avatarPrefs;desktopActive=!!state.desktop?.active;renderCategories();renderNotes();renderCloud();renderMessages();renderAvatar();
   if(first)resizeDraft();
   if(state.uncertain)$("chat-warning").textContent="Есть запросы с неизвестным результатом. Автоповтор отключён.";
 }
@@ -150,6 +161,76 @@ const panel=$("empress-panel"),avatar=$("open-chat"),chat=$("chat-panel");
 document.addEventListener("pointerdown",e=>{if($("avatar-dialog").contains(e.target))blockDialogClick=false;},true);
 document.addEventListener("click",e=>{if(blockDialogClick&&$("avatar-dialog").open&&e.detail>0){e.preventDefault();e.stopImmediatePropagation();blockDialogClick=false;}},true);
 const clamp=v=>Math.min(1,Math.max(0,v));
+const DEFAULT_CHAT_WINDOW={width:866,height:844,x:.5,y:.5};
+let chatWindow={...DEFAULT_CHAT_WINDOW},windowDrag=null,geometryQueue=Promise.resolve();
+const chatDesktop=()=>window.innerWidth>670&&window.innerHeight>420;
+const CHAT_GAP=10;
+function chatBounds(){
+  const maxW=Math.max(1,window.innerWidth-2*CHAT_GAP),maxH=Math.max(1,window.innerHeight-2*CHAT_GAP);
+  return {maxW,maxH,minW:Math.min(360,maxW),minH:Math.min(320,maxH)};
+}
+function getChatRect(value){
+  const b=chatBounds(),w=Math.max(b.minW,Math.min(value.width,b.maxW)),h=Math.max(b.minH,Math.min(value.height,b.maxH));
+  return {width:w,height:h,left:CHAT_GAP+Math.max(0,b.maxW-w)*value.x,top:CHAT_GAP+Math.max(0,b.maxH-h)*value.y};
+}
+function placeChat(rect){
+  for(const name of ["width","height","left","top"])chat.style[name]=Math.round(rect[name])+"px";
+  chat.style.right="auto";chat.style.bottom="auto";chat.style.margin="0";
+}
+function applyChatWindow(){
+  if(!chat.open)return;
+  const wasBottom=atBottom($("messages"));
+  if(!chatDesktop()){
+    for(const key of ["width","height","left","top","right","bottom","margin"])chat.style.removeProperty(key);
+  }else placeChat(getChatRect(chatWindow));
+  if(chatOpened&&wasBottom)goLatest();
+}
+function saveChatWindow(value){
+  const copy={...value};
+  geometryQueue=geometryQueue.catch(()=>{}).then(()=>api("chat-geometry",copy)).catch(()=>{$("chat-warning").textContent="Положение окна не сохранено.";});
+}
+function startWindowPointer(e,mode){
+  if(e.button!==0||!e.isPrimary||e.pointerType==="touch"||!chatDesktop()||!chat.open)return;
+  if(mode==="move"&&e.target.closest("button,input,select,a"))return;
+  e.preventDefault();
+  const r=chat.getBoundingClientRect();
+  windowDrag={id:e.pointerId,mode,x:e.clientX,y:e.clientY,left:r.left,top:r.top,width:r.width,height:r.height,rect:null};
+  e.currentTarget.setPointerCapture(e.pointerId);
+  chat.classList.add("window-dragging");
+}
+function moveWindowPointer(e){
+  if(!windowDrag||windowDrag.id!==e.pointerId)return;
+  const d=windowDrag,b=chatBounds(),dx=e.clientX-d.x,dy=e.clientY-d.y;
+  let r={left:d.left,top:d.top,width:d.width,height:d.height};
+  if(d.mode==="move"){
+    r.left=Math.max(CHAT_GAP,Math.min(window.innerWidth-CHAT_GAP-d.width,d.left+dx));
+    r.top=Math.max(CHAT_GAP,Math.min(window.innerHeight-CHAT_GAP-d.height,d.top+dy));
+  }else{
+    r.width=Math.max(b.minW,Math.min(3000,window.innerWidth-CHAT_GAP-d.left,d.width+dx));
+    r.height=Math.max(b.minH,Math.min(2200,window.innerHeight-CHAT_GAP-d.top,d.height+dy));
+  }
+  d.rect=r;placeChat(r);
+}
+function endWindowPointer(e){
+  if(!windowDrag||windowDrag.id!==e.pointerId)return;
+  const d=windowDrag;windowDrag=null;chat.classList.remove("window-dragging");
+  if(e.type==="pointercancel"){applyChatWindow();return;}
+  if(!d.rect)return;
+  const r=d.rect,b=chatBounds();
+  const preferredWidth=d.mode==="resize"?Math.round(r.width):chatWindow.width;
+  const preferredHeight=d.mode==="resize"?Math.round(r.height):chatWindow.height;
+  chatWindow={width:Math.max(360,Math.min(3000,preferredWidth)),height:Math.max(320,Math.min(2200,preferredHeight)),
+    x:clamp((r.left-CHAT_GAP)/Math.max(1,b.maxW-r.width)),y:clamp((r.top-CHAT_GAP)/Math.max(1,b.maxH-r.height))};
+  applyChatWindow();saveChatWindow(chatWindow);
+}
+for(const [id,mode] of [["chat-drag-handle","move"],["chat-resize-handle","resize"]]){
+  const handle=$(id);handle.addEventListener("pointerdown",e=>startWindowPointer(e,mode));
+  handle.addEventListener("pointermove",moveWindowPointer);
+  for(const event of ["pointerup","pointercancel","lostpointercapture"])handle.addEventListener(event,endWindowPointer);
+}
+window.addEventListener("resize",()=>{if(!windowDrag)applyChatWindow();});
+$("reset-chat-window").onclick=()=>{chatWindow={...DEFAULT_CHAT_WINDOW};applyChatWindow();saveChatWindow(chatWindow);$("cloud-error").textContent="Размер и положение восстановлены.";};
+
 function setAvatarPosition(){
   if(panel.hidden)return;
   const rect=panel.getBoundingClientRect(),gap=8;
@@ -176,7 +257,7 @@ function renderAvatar(){
 }
 function toggleChat(open){
   if(open&&!chat.open){
-    chat.showModal();document.body.classList.add("chat-open");avatar.setAttribute("aria-expanded","true");
+    chat.showModal();applyChatWindow();document.body.classList.add("chat-open");avatar.setAttribute("aria-expanded","true");
     renderAvatar();
     if(!chatOpened||chatAtBottom)goLatest();else{$("messages").scrollTop=chatScroll;syncLatest();}
     chatOpened=true;resizeDraft();$("chat-identity").focus({preventScroll:true});
@@ -348,21 +429,44 @@ $("avatar-profile-delete").onclick=()=>{
 };
 $("avatar-dialog").addEventListener("close",()=>{if(prefsTimer)persistAvatarPrefs();});
 setInterval(async()=>{if(!desktopActive)return;try{const r=await api("desktop/status");if(!r.active){desktopActive=false;const latest=await api("state");avatarPrefs=latest.avatar_preferences||avatarPrefs;renderAvatar();}}catch{}},2500);
-function openSettings(){$("api-key").value="";$("cloud-error").textContent="";$("cloud-dialog").showModal();}
-function saveDraft(){const v=$("draft").value;draftQueue=draftQueue.catch(()=>{}).then(async()=>{await api("draft",{text:v});$("draft-state").textContent="Сохранено локально";}).catch(()=>{$("draft-state").textContent="Не сохранено — проверь запуск";});return draftQueue;}
+function openSettings(){if($("cloud-dialog").open)return;$("api-key").value="";$("cloud-error").textContent="";renderCloud();$("cloud-dialog").showModal();}
+function saveDraft(){const v=$("draft").value;draftQueue=draftQueue.catch(()=>{}).then(async()=>{await api("draft",{text:v});$("draft-state").textContent="";}).catch(()=>{$("draft-state").textContent="Не сохранено — проверь запуск";});return draftQueue;}
 function resizeDraft(){const field=$("draft");field.style.height="auto";const height=Math.min(160,Math.max(58,field.scrollHeight));field.style.height=height+"px";}
-$("draft").addEventListener("input",()=>{resizeDraft();syncSendState();$("draft-state").textContent="Сохранение…";saveDraft();});
+$("draft").addEventListener("input",()=>{resizeDraft();syncSendState();saveDraft();});
 $("draft").addEventListener("keydown",e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();if(!$("send").disabled)$("send").click();}});
 $("all").onclick=()=>choose("");$("search").oninput=renderNotes;$("new-note").onclick=()=>openNote();$("settings").onclick=openSettings;$("chat-settings").onclick=openSettings;$("welcome-settings").onclick=openSettings;
 document.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>$(""+b.dataset.close).close());
 $("note-form").onsubmit=async e=>{e.preventDefault();try{await api("note",{id:editing,title:$("note-title").value,body:$("note-body").value,category:$("note-category").value});$("note-dialog").close();await refresh();toast("Запись сохранена");}catch(err){$("note-error").textContent=err.message;}};
 $("delete-note").onclick=async()=>{if(!confirm("Удалить эту запись из локальной базы?"))return;try{await api("delete",{id:editing});$("note-dialog").close();await refresh();toast("Запись удалена");}catch(err){$("note-error").textContent=err.message;}};
-$("cloud-form").onsubmit=async e=>{e.preventDefault();$("connect").disabled=true;$("cloud-error").textContent="Загружаем каталог…";const key=$("api-key").value;$("api-key").value="";try{state.cloud=await api("connect",{key});modelId="";renderCloud();renderMessages();$("cloud-dialog").close();toast("Каталог моделей загружен");}catch(err){$("cloud-error").textContent=err.message;}finally{$("connect").disabled=false;}};
-$("disconnect").onclick=async()=>{try{state.cloud=await api("disconnect",{});modelId="";renderCloud();renderMessages();$("cloud-dialog").close();toast("Модель отключена");}catch(err){$("cloud-error").textContent=err.message;}};
-$("model").onchange=e=>{modelId=e.target.value;syncSendState();};
-$("send").onclick=async()=>{if(sending)return;try{preview=await api("preview",{text:$("draft").value,model:$("model").value});$("preview-model").textContent=preview.model;$("preview-text").textContent=preview.messages.map(m=>m.role.toUpperCase()+"\n"+m.content).join("\n\n");$("preview-dialog").showModal();}catch(err){toast(err.message);}};
-$("approve").onclick=async()=>{if(!preview||sending)return;sending=true;chat.dataset.sending="true";renderAvatarEffects();$("approve").disabled=true;$("send").disabled=true;
-  const p=preview;preview=null;$("preview-dialog").close();$("chat-warning").textContent="Тэнрейсия готовит ответ…";
-  const requestId=crypto.randomUUID();try{await saveDraft();const r=await api("send",{token:p.token,request_id:requestId,approved:true});if(r.state==="done"){const sent=p.messages.at(-1).content;if($("draft").value.trim()===sent){$("draft").value="";resizeDraft();await saveDraft();}await refresh();$("chat-warning").textContent=state.uncertain?"Есть запросы с неизвестным результатом.":"";
-  }else{$("chat-warning").textContent="Ответ не подтверждён. Повторную отправку не выполняю.";}}catch(err){$("chat-warning").textContent="Результат не подтверждён. "+err.message;}finally{sending=false;chat.dataset.sending="false";renderAvatarEffects();$("approve").disabled=false;renderCloud();}};
+$("cloud-form").onsubmit=async e=>{
+  e.preventDefault();if(sending)return;
+  $("connect").disabled=true;$("cloud-error").textContent="Загружаем каталог…";
+  const key=$("api-key").value;$("api-key").value="";
+  try{await modelQueue.catch(()=>{});state.cloud=await api("connect",{key});modelId=state.cloud.selected_model||"";renderCloud();renderMessages();$("cloud-error").textContent="Каталог загружен. Выбери модель.";}
+  catch(err){$("cloud-error").textContent=err.message;}finally{$("connect").disabled=false;}
+};
+$("disconnect").onclick=async()=>{if(sending)return;try{await modelQueue.catch(()=>{});state.cloud=await api("disconnect",{});modelId="";renderCloud();renderMessages();$("cloud-error").textContent="Cloud.ru отключён.";}catch(err){$("cloud-error").textContent=err.message;}};
+let modelQueue=Promise.resolve(),modelChangeRevision=0;
+$("model").onchange=e=>{
+  const selected=e.target.value,revision=++modelChangeRevision;modelId=selected;syncSendState();renderCloud();renderMessages();
+  modelQueue=modelQueue.catch(()=>{}).then(()=>api("chat-model",{model:selected})).then(latest=>{
+    if(revision===modelChangeRevision){state.cloud=latest;modelId=latest.selected_model||"";renderCloud();renderMessages();$("cloud-error").textContent="";}
+  }).catch(err=>{if(revision===modelChangeRevision){$("cloud-error").textContent=err.message;}});
+};
+$("send").onclick=async()=>{
+  if(sending||$("send").disabled)return;
+  const text=$("draft").value.trim(),model=modelId,requestId=crypto.randomUUID();
+  sending=true;chat.dataset.sending="true";renderAvatarEffects();syncSendState();
+  $("chat-warning").textContent="Тэнрейсия готовит ответ…";
+  let invoked=false;
+  try{
+    await saveDraft();invoked=true;
+    const r=await api("send-direct",{text,model,request_id:requestId,send_action:true});
+    if(r.state==="done"){
+      if($("draft").value.trim()===text){$("draft").value="";resizeDraft();await saveDraft();}
+      await refresh();$("chat-warning").textContent=state.uncertain?"Есть запросы с неизвестным результатом.":"";
+    }else{$("chat-warning").textContent="Ответ не подтверждён. Повторную отправку не выполняю.";}
+  }catch(err){$("chat-warning").textContent=(invoked?"Результат не подтверждён. ":"Не отправлено. ")+err.message;}
+  finally{sending=false;chat.dataset.sending="false";renderAvatarEffects();renderCloud();}
+};
 refresh(true).then(()=>{if(new URLSearchParams(location.search).get("chat")==="1")toggleChat(true);}).catch(e=>toast(e.message));

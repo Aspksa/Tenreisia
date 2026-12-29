@@ -1,24 +1,24 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="tenreisia-token" content="{{TOKEN}}"><title>Tenreisia · Личное пространство</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
 <body>
-<header class="top"><div class="brand"><div class="sigil" aria-hidden="true">✦</div><div><span class="wordmark">TENREISIA</span><small>ЛИЧНОЕ ПРОСТРАНСТВО</small></div></div><div class="topright"><span class="local"><i></i>Локально</span><button id="return-avatar" class="quiet" hidden title="Настройки аватара">⚙ <span>Аватар</span></button><button id="settings" class="quiet" title="Настройки Cloud.ru">⚙ <span>Модель</span></button></div></header>
+<header class="top"><div class="brand"><div class="sigil" aria-hidden="true">✦</div><div><span class="wordmark">TENREISIA</span><small>ЛИЧНОЕ ПРОСТРАНСТВО</small></div></div><div class="topright"><span class="local"><i></i>Локально</span><button id="return-avatar" class="quiet" hidden title="Настройки аватара">⚙ <span>Аватар</span></button><button id="settings" class="quiet" title="Настройки чата и модели" aria-label="Настройки чата и модели">⚙ <span>Настройки</span></button></div></header>
 <main class="layout">
 <aside class="nav"><div class="nav-label">ПРОСТРАНСТВО</div><button id="all" class="nav-item active"><span>◈</span> Обзор <b id="total">0</b></button><div class="nav-label section-label">МОИ ЗАПИСИ</div><div id="categories"></div><div class="nav-foot"><span>✦</span><div>Данные на твоём ПК<small>SQLite · без синхронизации</small></div></div></aside>
 <section class="workspace" aria-label="База знаний">
 <div class="intro"><div class="eyebrow"><span class="line"></span> ТВОЯ БАЗА ЗНАНИЙ</div><h1 id="workspace-title">Пространство знаний</h1><p>Храни важное. Возвращайся к идеям. Создавай собственную историю.</p></div>
 <div class="stats"><div><span>Заметки</span><strong id="noteCount">0</strong><small>в локальной базе</small></div><div><span>Разделы</span><strong id="categoryCount">6</strong><small>для твоих знаний</small></div><div><span>Диалог</span><strong id="messageCount">0</strong><small>сохранённых сообщений</small></div></div>
 <div class="collection"><div class="collection-top"><div><h2 id="list-title">Записи</h2><p id="list-label">Все разделы</p></div><button class="primary" id="new-note">＋ Запись</button></div><label class="search"><span>⌕</span><input id="search" placeholder="Поиск по названию и тексту" aria-label="Поиск"></label><div id="notes" class="notes"></div></div>
-<footer>Tenreisia <span>·</span> v0.8 <span>·</span> Локальная веб-версия</footer></section>
+<footer>Tenreisia <span>·</span> v0.9 <span>·</span> Локальная веб-версия</footer></section>
 <aside class="empress-panel" id="empress-panel" aria-label="Тэнрейсия">
 <button id="open-chat" class="empress-launch" aria-controls="chat-panel" aria-expanded="false" aria-label="Открыть чат с Тэнрейсией; правая кнопка — настройки" aria-haspopup="dialog">
 <div class="portrait-frame avatar-art"><div class="avatar-aura" aria-hidden="true"></div><div class="avatar-figure"><img class="portrait-main" src="/empress.webp" alt="Тэнрейсия — черноволосая императрица-лисица в золотом одеянии" draggable="false"><img class="hair-layer hair-left" src="/empress.webp" alt="" aria-hidden="true" draggable="false"><img class="hair-layer hair-right" src="/empress.webp" alt="" aria-hidden="true" draggable="false"></div><div class="avatar-particles" aria-hidden="true"></div><div class="avatar-petals" aria-hidden="true"></div><div class="avatar-shimmer" aria-hidden="true"></div><div class="avatar-pulse" aria-hidden="true"></div></div>
 </button>
 </aside>
 <dialog class="chat" id="chat-panel" aria-label="Чат с Тэнрейсией">
-<div class="chat-head">
+<div class="chat-head" id="chat-drag-handle">
   <button class="avatar" id="portrait-close" aria-label="Свернуть чат"><img src="/empress.webp" alt=""></button>
-  <div class="chat-identity" id="chat-identity" tabindex="-1"><h2>Тэнрейсия</h2><p id="cloud-status">Модель не подключена</p></div>
-  <button id="chat-settings" class="icon" aria-label="Настроить модель" title="Настройки модели">
+  <div class="chat-identity" id="chat-identity" tabindex="-1"><h2>Тэнрейсия <span id="cloud-status" class="connection-dot" role="status" aria-label="Модель не подключена" title="Модель не подключена"></span></h2></div>
+  <button id="chat-settings" class="icon" aria-label="Настройки чата и модели" title="Настройки чата и модели">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/><circle cx="9" cy="7" r="2" fill="#19191f"/><circle cx="15" cy="12" r="2" fill="#19191f"/><circle cx="10" cy="17" r="2" fill="#19191f"/></svg>
   </button>
   <button id="close-chat" class="icon close-chat" aria-label="Закрыть чат" title="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
@@ -31,19 +31,15 @@
 </div>
 <div class="composer">
   <div class="chat-warning" id="chat-warning" role="status"></div>
+  <div class="draft-error" id="draft-state" role="status"></div>
   <div class="compose-box">
     <textarea id="draft" maxlength="12000" rows="2" placeholder="Напиши Тэнрейсии…" aria-label="Сообщение"></textarea>
     <div class="compose-bottom">
-      <div class="compose-options">
-        <label for="model" class="sr-only">Модель</label>
-        <select id="model" aria-label="Выбрать модель"><option value="">Не подключена</option></select>
-        <small id="draft-state">Локальный черновик</small>
-      </div>
       <button class="send" id="send" aria-label="Отправить" title="Отправить · Ctrl+Enter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
     </div>
   </div>
-  <p class="privacy"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg> Cloud.ru только после подтверждения</p>
-</div></dialog>
+  
+</div><div id="chat-resize-handle" class="chat-resize-handle" aria-hidden="true" title="Потяни, чтобы изменить размер"></div></dialog>
 </main>
 <dialog id="avatar-dialog" class="avatar-settings" aria-labelledby="avatar-title">
 <header><h2 id="avatar-title">Аватар</h2><button class="icon" data-close="avatar-dialog" aria-label="Закрыть настройки аватара">×</button></header>
@@ -78,6 +74,28 @@
 <div class="actions"><button class="primary" data-close="avatar-dialog">Готово</button></div>
 </dialog>
 <dialog id="note-dialog"><form id="note-form"><header><h2 id="note-heading">Новая запись</h2><button type="button" class="icon" data-close="note-dialog" aria-label="Закрыть">×</button></header><label>Раздел<select id="note-category"></select></label><label>Название<input id="note-title" maxlength="160" required placeholder="О чём эта запись?"></label><label>Текст<textarea id="note-body" rows="8" maxlength="40000" placeholder="Сохрани важное…"></textarea></label><div class="actions"><button type="button" id="delete-note" class="danger">Удалить</button><button type="submit" class="primary">Сохранить</button></div><p class="error" id="note-error" role="alert"></p></form></dialog>
-<dialog id="cloud-dialog"><form id="cloud-form"><header><h2>Модель Cloud.ru</h2><button type="button" class="icon" data-close="cloud-dialog" aria-label="Закрыть">×</button></header><p>Ключ хранится только до закрытия приложения. Подключение загружает каталог моделей, но не отправляет сообщения.</p><label>API-ключ<input id="api-key" type="password" autocomplete="off" placeholder="Введи ключ"></label><div class="actions"><button type="button" id="disconnect" class="secondary">Отключить</button><button type="submit" class="primary" id="connect">Подключить</button></div><p class="error" id="cloud-error" role="alert"></p></form></dialog>
-<dialog id="preview-dialog"><header><h2>Проверка отправки</h2><button type="button" class="icon" data-close="preview-dialog" aria-label="Закрыть">×</button></header><p>Ниже точный текст, который получит Cloud.ru. Тарификация зависит от модели. Лимит ответа запрошен: 1500 токенов. Заметки не отправляются.</p><div id="preview-model" class="preview-model"></div><div id="preview-text" class="preview-text"></div><div class="actions"><button class="secondary" data-close="preview-dialog">Отмена</button><button class="primary" id="approve">Подтвердить отправку</button></div></dialog>
+<dialog id="cloud-dialog" class="chat-settings" aria-labelledby="cloud-heading">
+<header><h2 id="cloud-heading">Настройки чата</h2><button class="icon" data-close="cloud-dialog" aria-label="Закрыть настройки">×</button></header>
+<section class="settings-section">
+  <h3>Модель</h3>
+  <div id="model-status" class="settings-note">Cloud.ru не подключён</div>
+  <label for="model" class="sr-only">Модель Cloud.ru</label><select id="model" aria-label="Выбрать модель"><option value="">Не подключена</option></select>
+  <details id="cloud-key-details" class="cloud-key-details" open>
+    <summary>Ключ Cloud.ru</summary>
+    <form id="cloud-form">
+      <label for="api-key" class="sr-only">Ключ Cloud.ru</label><input id="api-key" type="password" autocomplete="off" placeholder="Введи ключ">
+      <div class="settings-actions"><button type="submit" class="secondary" id="connect">Подключить</button></div>
+    </form>
+  </details>
+  <button type="button" id="disconnect" class="secondary" hidden>Отключить Cloud.ru</button>
+  <p class="settings-note">Ключ только в памяти. Нажатие «Отправить» или Ctrl+Enter сразу передаёт запрос выбранной модели и ограниченную историю в Cloud.ru. Стоимость зависит от тарифа. Заметки остаются на ПК.</p>
+  <p class="error" id="cloud-error" role="alert"></p>
+</section>
+<section class="settings-section">
+  <h3>Окно</h3>
+  <p class="settings-note">На компьютере потяни за шапку для перемещения или за правый нижний угол для изменения размера.</p>
+  <button type="button" id="reset-chat-window" class="secondary">Вернуть стандартное положение и размер</button>
+</section>
+<div class="actions"><button type="button" class="primary" data-close="cloud-dialog">Готово</button></div>
+</dialog>
 <div id="toast" class="toast" role="status" hidden></div></body></html>

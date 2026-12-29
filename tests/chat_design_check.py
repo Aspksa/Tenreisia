@@ -20,6 +20,7 @@ def seed(app,pairs):
 with tempfile.TemporaryDirectory() as temp:
     app=server.App(Path(temp)/"db.sqlite3",provider)
     app.connect("synthetic-key")
+    app.select_model({"model":"test-model"})
     seed(app,[("user","Тэнрейсия, с чего начнём сегодня?"),
       ("assistant","Начнём с самого важного, хозяин.\n\n## Пространство для твоих идей\n\nМожно спокойно разобрать замысел, сохранить полезные знания или продолжить работу над проектом.\n\n- **Собрать мысли** и выделить главное.\n- **Разложить задачу** на понятные шаги.\n- **Оставить записи** в личной библиотеке.\n\n*А пока давай выберем то, что действительно интересно тебе.*"),
       ("user","Давай сделаем всё красиво и без лишнего шума."),
@@ -33,7 +34,7 @@ with tempfile.TemporaryDirectory() as temp:
                 ctx=browser.new_context(viewport={"width":1440,"height":920},permissions=["clipboard-read","clipboard-write"])
                 p=ctx.new_page();p.goto(url+"?chat=1")
                 expect(p.locator("#chat-panel")).to_be_visible();expect(p.locator(".message")).to_have_count(4)
-                p.locator("#model").select_option("test-model")
+                expect(p.locator("#cloud-status")).to_have_attribute("aria-label","Модель выбрана")
                 expect(p.locator(".chat-day")).to_have_count(1)
                 expect(p.locator(".message-heading")).to_have_text("Пространство для твоих идей")
                 expect(p.locator(".message-list li")).to_have_count(3)
@@ -54,15 +55,13 @@ with tempfile.TemporaryDirectory() as temp:
                     q.close()
                 seed(app,[(("user" if i%2==0 else "assistant"),f"Сообщение {i}: "+"Длинный текст для проверки сохранения строки при новом ответе. "*9) for i in range(24)])
                 p.reload();expect(p.locator(".message")).to_have_count(28)
-                p.locator("#model").select_option("test-model")
+                expect(p.locator("#cloud-status")).to_have_attribute("aria-label","Модель выбрана")
                 p.locator("#messages").evaluate("e=>e.scrollTop=550")
                 expect(p.locator("#chat-latest")).to_be_visible()
                 p.locator("#draft").fill("Проверка прокрутки")
                 p.locator("#draft").press("Control+Enter")
-                expect(p.locator("#preview-dialog")).to_be_visible()
-                assert p.locator("#preview-text").inner_text().endswith("Проверка прокрутки")
+                expect(p.locator("#preview-dialog")).to_have_count(0)
                 scroll_before=p.locator("#messages").evaluate("e=>e.scrollTop")
-                p.locator("#approve").click()
                 expect(p.locator("#chat-warning")).to_contain_text("готовит ответ")
                 expect(p.locator(".message.assistant").last).to_contain_text("Проверка завершена")
                 scroll_after=p.locator("#messages").evaluate("e=>e.scrollTop")

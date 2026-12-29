@@ -11,6 +11,7 @@ from playwright.sync_api import sync_playwright,expect
 def provider(key,path,body=None):
     if path=="/models":return {"data":[{"id":"test-model"}]}
     assert body["messages"][-1]["content"]=="Привет"
+    assert "Локальная заметка" not in str(body)
     time.sleep(.8)
     return {"choices":[{"message":{"content":"Привет. **Готова помочь.**\n\n# Вечер во дворце\n\n*Тихий свет фонарей.*\n\n- Первый пункт\n- Второй пункт\n\n> Прямой разговор\n\n<iframe src=x></iframe>"}}]}
 with tempfile.TemporaryDirectory() as temp:
@@ -118,14 +119,13 @@ with tempfile.TemporaryDirectory() as temp:
                 expect(p.locator("#noteCount")).to_have_text("1")
                 p.locator("#search").fill("Проверка");expect(p.locator(".note-card")).to_have_count(1)
                 p.locator("#search").fill("ничего");expect(p.locator(".note-card")).to_have_count(0)
-                p.locator("#search").fill("");p.locator("#open-chat").click();expect(p.locator("#chat-panel")).to_be_visible();p.locator("#draft").fill("Черновик");expect(p.locator("#draft-state")).to_have_text("Сохранено локально")
+                p.locator("#search").fill("");p.locator("#open-chat").click();expect(p.locator("#chat-panel")).to_be_visible();p.locator("#draft").fill("Черновик");p.wait_for_function("()=>fetch('/api/state',{headers:{'X-Tenreisia':document.querySelector('meta[name=tenreisia-token]').content}}).then(r=>r.json()).then(d=>d.draft==='Черновик')")
                 p.locator("#portrait-close").click();expect(p.locator("#chat-panel")).to_be_hidden();p.locator("#open-chat").click();expect(p.locator("#draft")).to_have_value("Черновик")
                 p.reload();expect(p.locator("#chat-panel")).to_be_hidden();p.locator("#open-chat").click();expect(p.locator("#draft")).to_have_value("Черновик")
-                p.locator("#chat-settings").click();p.locator("#api-key").fill("synthetic-key");p.locator("#connect").click();expect(p.locator("#cloud-status")).to_have_text("Cloud.ru подключён")
-                p.locator("#model").select_option("test-model");p.locator("#draft").fill("Привет");p.locator("#send").click()
-                expect(p.locator("#preview-text")).to_contain_text("Привет")
-                assert "Локальная заметка" not in p.locator("#preview-text").inner_text()
-                p.locator("#approve").click();expect(p.locator("#portrait-close")).to_have_class("avatar ai-working");expect(p.locator(".message.assistant")).to_contain_text("Готова помочь")
+                p.locator("#chat-settings").click();p.locator("#api-key").fill("synthetic-key");p.locator("#connect").click();expect(p.locator("#model-status")).to_have_text("Cloud.ru подключён")
+                p.locator("#model").select_option("test-model");expect(p.locator("#cloud-status")).to_have_attribute("aria-label","Модель выбрана");p.locator("#cloud-dialog [data-close='cloud-dialog']").last.click();p.locator("#draft").fill("Привет");p.locator("#send").click()
+                expect(p.locator("#preview-dialog")).to_have_count(0)
+                expect(p.locator("#portrait-close")).to_have_class("avatar ai-working");expect(p.locator(".message.assistant")).to_contain_text("Готова помочь")
                 if os.getenv("OPEN_SCREENSHOT"):p.screenshot(path=os.environ["OPEN_SCREENSHOT"],full_page=True)
                 p.reload();p.locator("#open-chat").click();expect(p.locator(".message.assistant")).to_contain_text("Готова помочь")
                 expect(p.locator(".message.assistant strong")).to_have_text("Готова помочь.")

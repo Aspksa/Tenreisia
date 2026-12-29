@@ -34,6 +34,16 @@ def now():
 class InputError(Exception):
     pass
 
+DEFAULT_CHAT_GEOMETRY={"width":866,"height":844,"x":.5,"y":.5}
+
+def validate_chat_geometry(value):
+    if not isinstance(value,dict):raise InputError("Неверное положение чата.")
+    w,h=value.get("width"),value.get("height")
+    if type(w) is not int or type(h) is not int or not 360<=w<=3000 or not 320<=h<=2200:
+        raise InputError("Неверный размер чата.")
+    xy=validate_position({"x":value.get("x"),"y":value.get("y")})
+    return {"width":w,"height":h,**xy}
+
 class Store:
     def __init__(self, path):
         self.path = Path(path)
@@ -70,6 +80,7 @@ class Store:
                 notes=[dict(r) for r in c.execute("SELECT * FROM notes ORDER BY updated DESC,rowid DESC")],
                 messages=[dict(r) for r in c.execute("SELECT * FROM messages ORDER BY id DESC LIMIT 200")][::-1],
                 avatar_position=self.avatar_position(c),
+                chat_geometry=self.chat_geometry(c),
                 avatar_size=self.avatar_size(c),
                 avatar_preferences=avatar_preferences.read_connection(c),
                 avatar_sizes=list(avatar_preferences.SIZES),
@@ -78,6 +89,27 @@ class Store:
                 draft=(c.execute("SELECT value FROM settings WHERE key='draft'").fetchone() or [""])[0],
                 uncertain=c.execute("SELECT count(*) FROM requests WHERE state='unknown'").fetchone()[0],
                 categories=list(CATEGORIES))
+
+    def chat_geometry(self,c):
+        row=c.execute("SELECT value FROM settings WHERE key='chat_geometry'").fetchone()
+        try:return validate_chat_geometry(json.loads(row[0])) if row else dict(DEFAULT_CHAT_GEOMETRY)
+        except (ValueError,TypeError,InputError):return dict(DEFAULT_CHAT_GEOMETRY)
+
+    def save_chat_geometry(self,data):
+        if not isinstance(data,dict):raise InputError("Неверное положение чата.")
+        value=dict(DEFAULT_CHAT_GEOMETRY) if data.get("reset") is True and len(data)==1 else validate_chat_geometry(data)
+        with self.db() as c:
+            c.execute("INSERT INTO settings VALUES('chat_geometry',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(value),))
+        return value
+
+    def chat_model(self):
+        with self.db() as c:
+            row=c.execute("SELECT value FROM settings WHERE key='chat_model'").fetchone()
+            return row[0] if row else ""
+
+    def save_chat_model(self,model):
+        with self.db() as c:
+            c.execute("INSERT INTO settings VALUES('chat_model',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(model,))
 
     def avatar_position(self, c):
         row=c.execute("SELECT value FROM settings WHERE key='avatar_position'").fetchone()
@@ -247,7 +279,15 @@ class App:
 
     def cloud_state(self):
         with self.lock:
-            return {"connected":bool(self.key),"models":list(self.models.values())}
+            stored=self.store.chat_model()
+            return {"connected":bool(self.key),"models":list(self.models.values()),"selected_model":stored if stored in self.models else ""}
+
+    def select_model(self,data):
+        model=field(data.get("model"),512,allow_empty=True)
+        with self.lock:
+            if model and (not self.key or model not in self.models):raise InputError("Модель недоступна.")
+            self.store.save_chat_model(model)
+            return self.cloud_state()
 
     def disconnect(self):
         with self.lock:
@@ -278,6 +318,26 @@ class App:
                 if item is None: raise InputError("Предпросмотр устарел. Открой его снова.")
                 model,prompt,messages,key=item
                 c.execute("INSERT INTO requests VALUES(?,?,?,?,?,?)",(ident,prompt,model,"pending",None,now()))
+        return self.complete_request(ident,model,prompt,messages,key)
+
+    def send_direct(self,data):
+        # The manual Send button is the explicit request. No second dialog or token is necessary.
+        ident=field(data.get("request_id"),80)
+        if data.get("send_action") is not True:raise InputError("Отправка требует явного действия.")
+        prompt=field(data.get("text"),12000)
+        model=field(data.get("model"),512)
+        with self.lock:
+            with self.store.db() as c:
+                old=c.execute("SELECT state,answer FROM requests WHERE id=?",(ident,)).fetchone()
+                if old:return dict(old)
+                if not self.key or model not in self.models:raise InputError("Сначала выбери модель в настройках.")
+                # Reuse the same bounded context, never notes or different-model history.
+                messages=self.store.preview(model,prompt)
+                key=self.key
+                c.execute("INSERT INTO requests VALUES(?,?,?,?,?,?)",(ident,prompt,model,"pending",None,now()))
+        return self.complete_request(ident,model,prompt,messages,key)
+
+    def complete_request(self,ident,model,prompt,messages,key):
         try:
             answer=self.provider(key,"/chat/completions",{"model":model,"messages":messages,
                 "max_tokens":1500,"stream":False})["choices"][0]["message"]["content"]
@@ -343,6 +403,9 @@ def make_handler(app):
                         "/api/delete":lambda:app.store.delete_note(field(obj.get("id"),80)),
                         "/api/draft":lambda:app.store.savedraft(obj.get("text")),
                         "/api/avatar-position":lambda:app.store.save_avatar_position(obj),
+                        "/api/chat-geometry":lambda:app.store.save_chat_geometry(obj),
+                        "/api/chat-model":lambda:app.select_model(obj),
+                        "/api/send-direct":lambda:app.send_direct(obj),
                         "/api/avatar-size":lambda:app.store.save_avatar_size(obj),
                         "/api/avatar-preferences":lambda:app.store.save_avatar_preferences(obj),
                         "/api/desktop/show":lambda:app.desktop.show(self.server.server_port),
