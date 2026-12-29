@@ -3,6 +3,11 @@ import argparse
 import contextlib
 import datetime
 import json
+import math
+import importlib.util
+import subprocess
+import sys
+import time
 import os
 from pathlib import Path
 import secrets
@@ -63,10 +68,25 @@ class Store:
             return dict(
                 notes=[dict(r) for r in c.execute("SELECT * FROM notes ORDER BY updated DESC,rowid DESC")],
                 messages=[dict(r) for r in c.execute("SELECT * FROM messages ORDER BY id DESC LIMIT 200")][::-1],
+                avatar_position=self.avatar_position(c),
                 message_count=c.execute("SELECT count(*) FROM messages").fetchone()[0],
                 draft=(c.execute("SELECT value FROM settings WHERE key='draft'").fetchone() or [""])[0],
                 uncertain=c.execute("SELECT count(*) FROM requests WHERE state='unknown'").fetchone()[0],
                 categories=list(CATEGORIES))
+
+    def avatar_position(self, c):
+        row=c.execute("SELECT value FROM settings WHERE key='avatar_position'").fetchone()
+        try:
+            v=json.loads(row[0]) if row else {"x":1,"y":1}
+            return validate_position(v)
+        except (ValueError,TypeError,InputError):
+            return {"x":1,"y":1}
+
+    def save_avatar_position(self, data):
+        v=validate_position(data)
+        with self.db() as c:
+            c.execute("INSERT INTO settings VALUES('avatar_position',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(json.dumps(v),))
+        return v
 
     def savedraft(self, text):
         text = field(text, 12000, allow_empty=True)
@@ -122,9 +142,59 @@ def cloud_request(key,path,body=None):
         if len(payload)>5_000_000: raise ValueError("Too large")
         return json.loads(payload)
 
+def validate_position(v):
+    if not isinstance(v,dict):raise InputError("Неверное положение аватара.")
+    x,y=v.get("x"),v.get("y")
+    if any(type(n) not in (int,float) or not 0<=n<=1 or not math.isfinite(n) for n in (x,y)):
+        raise InputError("Неверное положение аватара.")
+    return {"x":x,"y":y}
+
+class DesktopCompanion:
+    def __init__(self,data):
+        self.data=Path(data)
+        self.process=None
+        self.lock=threading.RLock()
+        self.supported=os.name=="nt" and importlib.util.find_spec("tkinter") is not None
+
+    def status(self):
+        with self.lock:
+            return {"supported":self.supported,"active":self.process is not None and self.process.poll() is None}
+
+    def show(self,port):
+        with self.lock:
+            if not self.supported:raise InputError("Режим рабочего стола доступен в Windows с Tkinter.")
+            if self.status()["active"]:return self.status()
+            marker=self.data/"desktop-avatar.ready"
+            marker.unlink(missing_ok=True)
+            try:
+                with (self.data/"desktop-avatar.log").open("a",encoding="utf-8") as log:
+                    self.process=subprocess.Popen(
+                        [sys.executable,str(ROOT/"desktop_avatar.py"),"--port",str(port),"--data",str(self.data)],
+                        stdout=log,stderr=log,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+                deadline=time.monotonic()+5
+                while self.process.poll() is None and time.monotonic()<deadline:
+                    if marker.is_file():return self.status()
+                    time.sleep(.05)
+                self.hide()
+                raise InputError("Не удалось открыть аватар. Проверь Tkinter в Python; подробности в локальном журнале.")
+            except OSError:
+                self.hide()
+                raise InputError("Не удалось запустить аватар рабочего стола.")
+
+    def hide(self):
+        with self.lock:
+            if self.process is not None and self.process.poll() is None:
+                self.process.terminate()
+                try:self.process.wait(timeout=2)
+                except subprocess.TimeoutExpired:self.process.kill();self.process.wait()
+            self.process=None
+            (self.data/"desktop-avatar.ready").unlink(missing_ok=True)
+            return self.status()
+
 class App:
     def __init__(self, path, provider=cloud_request):
         self.store=Store(path)
+        self.desktop=DesktopCompanion(Path(path).parent)
         self.provider=provider
         self.key=""
         self.models={}
@@ -234,7 +304,8 @@ def make_handler(app):
             if route in static:
                 f,ct=static[route]; return self.respond(200,(ROOT/"web"/f).read_bytes(),ct)
             if not self.api_ok(): return self.respond(403,{"error":"Нет доступа."})
-            if route=="/api/state": return self.respond(200,{**app.store.state(),"cloud":app.cloud_state()})
+            if route=="/api/state": return self.respond(200,{**app.store.state(),"cloud":app.cloud_state(),"desktop":app.desktop.status()})
+            if route=="/api/desktop/status":return self.respond(200,app.desktop.status())
             return self.respond(404,{"error":"Не найдено."})
 
         def do_POST(self):
@@ -247,6 +318,9 @@ def make_handler(app):
                 routes={"/api/note":lambda:app.store.save_note(obj),
                         "/api/delete":lambda:app.store.delete_note(field(obj.get("id"),80)),
                         "/api/draft":lambda:app.store.savedraft(obj.get("text")),
+                        "/api/avatar-position":lambda:app.store.save_avatar_position(obj),
+                        "/api/desktop/show":lambda:app.desktop.show(self.server.server_port),
+                        "/api/desktop/hide":app.desktop.hide,
                         "/api/connect":lambda:app.connect(obj.get("key")),
                         "/api/disconnect":app.disconnect,
                         "/api/preview":lambda:app.preview(obj),
@@ -295,6 +369,7 @@ def main():
             if not args.no_browser: threading.Timer(0.3,lambda:webbrowser.open(url)).start()
             try: server.serve_forever()
             except KeyboardInterrupt: pass
+            finally: app.desktop.hide()
 
 if __name__=="__main__":
     main()

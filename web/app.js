@@ -42,42 +42,77 @@ function renderMessages(){
     if(stay)target.scrollTop=target.scrollHeight;
   }
 }
-async function refresh(first=false){state=await api("state");if(first)$("draft").value=state.draft;renderCategories();renderNotes();renderCloud();renderMessages();
+async function refresh(first=false){state=await api("state");if(first){$("draft").value=state.draft;avatarPosition=state.avatar_position||{x:1,y:1};}desktopActive=!!state.desktop?.active;renderCategories();renderNotes();renderCloud();renderMessages();renderAvatar();
   if(state.uncertain)$("chat-warning").textContent="Есть запросы с неизвестным результатом. Автоповтор отключён.";
 }
 function openNote(n){editing=n?.id||null;$("note-heading").textContent=n?"Редактировать запись":"Новая запись";$("note-title").value=n?.title||"";$("note-body").value=n?.body||"";$("note-error").textContent="";$("note-category").replaceChildren(...state.categories.map(c=>{const o=el("option","",c);o.value=c;return o;}));$("note-category").value=n?.category||section||state.categories[0];$("delete-note").hidden=!n;$("note-dialog").showModal();$("note-title").focus();}
-const mobile=window.matchMedia("(max-width:670px)");
-function adjustChat(){
-  const open=!$("chat-panel").hidden;const modal=open&&mobile.matches;
-  document.body.classList.toggle("mobile-chat-open",modal);
-  for(const node of document.querySelectorAll(".top,.nav,.workspace"))node.inert=modal;
+let avatarPosition={x:1,y:1},desktopActive=false,drag=null,suppressClick=false,avatarRevision=0,avatarQueue=Promise.resolve();
+const panel=$("empress-panel"),avatar=$("open-chat"),chat=$("chat-panel");
+const clamp=v=>Math.min(1,Math.max(0,v));
+function setAvatarPosition(){
+  if(panel.hidden)return;
+  const rect=panel.getBoundingClientRect(),gap=8;
+  const maxX=Math.max(gap,window.innerWidth-rect.width-gap);
+  const maxY=Math.max(gap,window.innerHeight-rect.height-gap);
+  panel.style.left=Math.round(gap+(maxX-gap)*avatarPosition.x)+"px";
+  panel.style.top=Math.round(gap+(maxY-gap)*avatarPosition.y)+"px";
+  panel.style.right="auto";panel.style.bottom="auto";
+}
+function positionFromPixels(x,y){
+  const r=panel.getBoundingClientRect(),gap=8;
+  avatarPosition={x:clamp((x-gap)/Math.max(1,window.innerWidth-r.width-2*gap)),
+                  y:clamp((y-gap)/Math.max(1,window.innerHeight-r.height-2*gap))};
+  setAvatarPosition();
+}
+function renderAvatar(){
+  panel.hidden=desktopActive||chat.open;
+  $("desktop-launch").hidden=!state.desktop?.supported;
+  $("return-avatar").hidden=!desktopActive;
+  if(!panel.hidden)setAvatarPosition();
 }
 function toggleChat(open){
-  $("chat-panel").hidden=!open;$("empress-panel").hidden=open;$("open-chat").setAttribute("aria-expanded",String(open));
-  adjustChat();
-  if(open){
-    $("close-chat").focus({preventScroll:true});
-    $("messages").scrollTop=$("messages").scrollHeight;
-  }else{
-    $("open-chat").focus({preventScroll:true});
-  }
+  if(open&&!chat.open){
+    chat.showModal();document.body.classList.add("chat-open");avatar.setAttribute("aria-expanded","true");
+    renderAvatar();$("messages").scrollTop=$("messages").scrollHeight;
+  }else if(!open&&chat.open){chat.close();}
 }
-$("open-chat").onclick=()=>toggleChat(true);
+chat.addEventListener("close",()=>{document.body.classList.remove("chat-open");avatar.setAttribute("aria-expanded","false");renderAvatar();
+  if(!desktopActive)avatar.focus({preventScroll:true});else $("return-avatar").focus({preventScroll:true});
+});
+avatar.onclick=event=>{if(event.detail===0&&!suppressClick)toggleChat(true);};
 $("close-chat").onclick=()=>toggleChat(false);
 $("portrait-close").onclick=()=>toggleChat(false);
-mobile.addEventListener("change",adjustChat);
-document.addEventListener("keydown",event=>{
-  if(event.key==="Escape"&&!$("chat-panel").hidden&&!document.querySelector("dialog[open]")){
-    event.preventDefault();toggleChat(false);
-  }
-  if(event.key==="Tab"&&mobile.matches&&!$("chat-panel").hidden&&!document.querySelector("dialog[open]")){
-    const focusable=[...$("chat-panel").querySelectorAll("button:not(:disabled),select:not(:disabled),textarea:not(:disabled)")].filter(e=>e.getClientRects().length);
-    if(focusable.length){const first=focusable[0],last=focusable.at(-1);
-      if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
-      else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
-    }
-  }
+avatar.addEventListener("pointerdown",e=>{
+  if(e.button!==0||!e.isPrimary)return;
+  const r=panel.getBoundingClientRect();drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:r.left,top:r.top,moved:false};
+  suppressClick=false;avatar.setPointerCapture(e.pointerId);
 });
+avatar.addEventListener("pointermove",e=>{
+  if(!drag||drag.id!==e.pointerId)return;
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(!drag.moved&&Math.hypot(dx,dy)<7)return;
+  drag.moved=true;panel.classList.add("dragging");
+  positionFromPixels(drag.left+dx,drag.top+dy);
+});
+function endDrag(e){
+  if(!drag||drag.id!==e.pointerId)return;
+  const moved=drag.moved;drag=null;panel.classList.remove("dragging");
+  if(moved){suppressClick=true;setTimeout(()=>suppressClick=false,350);
+    const revision=++avatarRevision;const pos={...avatarPosition};
+    avatarQueue=avatarQueue.catch(()=>{}).then(()=>api("avatar-position",pos)).catch(()=>{if(revision===avatarRevision)toast("Положение не сохранено.");});
+  }else if(e.type==="pointerup"){suppressClick=false;setTimeout(()=>toggleChat(true),0);}
+}
+avatar.addEventListener("pointerup",endDrag);avatar.addEventListener("pointercancel",endDrag);avatar.addEventListener("lostpointercapture",endDrag);
+window.addEventListener("resize",setAvatarPosition);
+$("desktop-launch").onclick=async()=>{
+  $("desktop-launch").disabled=true;
+  try{const r=await api("desktop/show",{});desktopActive=r.active;renderAvatar();toast("Аватар на рабочем столе");}
+  catch(e){toast(e.message);}finally{$("desktop-launch").disabled=false;}
+};
+$("return-avatar").onclick=async()=>{
+  try{const r=await api("desktop/hide",{});desktopActive=r.active;renderAvatar();toast("Аватар снова на сайте");}catch(e){toast(e.message);}
+};
+setInterval(async()=>{if(!desktopActive)return;try{const r=await api("desktop/status");if(!r.active){desktopActive=false;renderAvatar();}}catch{}},2500);
 function openSettings(){$("api-key").value="";$("cloud-error").textContent="";$("cloud-dialog").showModal();}
 function saveDraft(){const v=$("draft").value;draftQueue=draftQueue.catch(()=>{}).then(async()=>{await api("draft",{text:v});$("draft-state").textContent="Сохранено локально";}).catch(()=>{$("draft-state").textContent="Не сохранено — проверь запуск";});return draftQueue;}
 $("draft").addEventListener("input",()=>{$("draft-state").textContent="Сохранение…";saveDraft();});
@@ -93,4 +128,4 @@ $("approve").onclick=async()=>{if(!preview||sending)return;sending=true;$("appro
   const p=preview;preview=null;$("preview-dialog").close();$("chat-warning").textContent="Тэнрейсия готовит ответ…";
   const requestId=crypto.randomUUID();try{await saveDraft();const r=await api("send",{token:p.token,request_id:requestId,approved:true});if(r.state==="done"){const sent=p.messages.at(-1).content;if($("draft").value.trim()===sent){$("draft").value="";await saveDraft();}await refresh();$("messages").scrollTop=$("messages").scrollHeight;$("chat-warning").textContent=state.uncertain?"Есть запросы с неизвестным результатом.":"";
   }else{$("chat-warning").textContent="Ответ не подтверждён. Повторную отправку не выполняю.";}}catch(err){$("chat-warning").textContent="Результат не подтверждён. "+err.message;}finally{sending=false;$("approve").disabled=false;renderCloud();}};
-refresh(true).catch(e=>toast(e.message));
+refresh(true).then(()=>{if(new URLSearchParams(location.search).get("chat")==="1")toggleChat(true);}).catch(e=>toast(e.message));

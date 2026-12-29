@@ -1,0 +1,67 @@
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch,MagicMock
+import desktop_avatar
+import server
+
+class AvatarTests(unittest.TestCase):
+    def test_persist_position_and_validation(self):
+        with tempfile.TemporaryDirectory() as d:
+            store=server.Store(Path(d)/"db.sqlite3")
+            self.assertEqual(store.state()["avatar_position"],{"x":1,"y":1})
+            store.save_avatar_position({"x":0.23,"y":0.7})
+            self.assertEqual(server.Store(Path(d)/"db.sqlite3").state()["avatar_position"],{"x":0.23,"y":0.7})
+            for position in ({"x":-1,"y":0},{"x":0,"y":2},{"x":True,"y":0},{"x":float("nan"),"y":0}):
+                with self.assertRaises(server.InputError):store.save_avatar_position(position)
+            self.assertEqual(store.state()["avatar_position"],{"x":0.23,"y":0.7})
+
+    def test_multimonitor_native_position(self):
+        bounds=(-1920,-200,1920,1080)
+        self.assertEqual(desktop_avatar.clamp_position(-5000,-1000,bounds),(-2055,-335))
+        self.assertEqual(desktop_avatar.clamp_position(9000,9000,bounds),(1875,1035))
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"pos.json"
+            desktop_avatar.save_position(p,(-400,50))
+            self.assertEqual(desktop_avatar.read_position(p,bounds),(-400,50))
+            self.assertEqual(desktop_avatar.read_position(p,(0,0,800,600)),(-135,50))
+            p.write_text("invalid")
+            self.assertEqual(desktop_avatar.read_position(p,(0,0,800,600)),(598,340))
+
+    def test_companion_only_explicit_single_instance(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d);companion=server.DesktopCompanion(p)
+            companion.supported=True
+            process=MagicMock()
+            process.poll.return_value=None
+            def ready(*args,**kwargs):
+                (p/"desktop-avatar.ready").write_text("ready")
+                return process
+            self.assertFalse(companion.status()["active"])
+            with patch("server.subprocess.Popen",side_effect=ready) as proc:
+                self.assertTrue(companion.show(12345)["active"])
+                self.assertTrue(companion.show(12345)["active"])
+                proc.assert_called_once()
+                self.assertIn("12345",proc.call_args.args[0])
+                self.assertFalse(companion.hide()["active"])
+                process.terminate.assert_called_once()
+    def test_unsupported_desktop(self):
+        with tempfile.TemporaryDirectory() as d:
+            companion=server.DesktopCompanion(Path(d))
+            companion.supported=False
+            with self.assertRaises(server.InputError):companion.show(12345)
+
+    @unittest.skipUnless(os.name=="nt","Native Windows companion requires Windows")
+    def test_native_windows_start_and_close(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d);companion=server.DesktopCompanion(p)
+            self.assertTrue(companion.supported,"Windows Python must include Tkinter")
+            try:
+                status=companion.show(12345)
+                self.assertTrue(status["active"])
+                self.assertTrue((p/"desktop-avatar.ready").is_file())
+            finally:companion.hide()
+            self.assertFalse(companion.status()["active"])
+
+if __name__=="__main__":unittest.main()

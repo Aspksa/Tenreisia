@@ -40,3 +40,48 @@ dialog{background:#1b1b24;border:1px solid #59505c;border-radius:18px;color:var(
  .mobile-chat-open .composer{padding-bottom:calc(12px + env(safe-area-inset-bottom))}
 }
 @media(prefers-reduced-motion:no-preference){.empress-launch .portrait-frame img{transition:filter .25s,transform .25s}.empress-launch:hover .portrait-frame img{filter:drop-shadow(0 10px 26px #e6a74140)}}
+/* v0.3: move the portrait independently of the page layout; center the dialog. */
+.layout{grid-template-columns:215px minmax(0,1fr)}
+.workspace{padding-bottom:100px}
+.empress-panel{position:fixed;inset:auto 24px 24px auto;width:164px;height:auto;min-height:0;display:block;z-index:9;overflow:visible;border:0;background:none;filter:drop-shadow(0 6px 15px #0006);touch-action:none;user-select:none;isolation:isolate}
+.empress-launch{display:flex;width:100%;padding:0 0 6px;max-width:none;gap:3px;border:0;border-radius:16px;background:none;cursor:grab;touch-action:none;user-select:none}
+.empress-launch:active,.empress-panel.dragging .empress-launch{cursor:grabbing}
+.empress-kicker{font-size:9px;letter-spacing:1.9px;padding:3px 8px;border-radius:9px;background:#1a1922d9}
+.portrait-frame{width:100%;height:auto;aspect-ratio:1/1;overflow:visible}
+.portrait-frame::before{display:block;inset:10% 12%;background:radial-gradient(circle,#8a613c35,transparent 70%)}
+.portrait-frame::after{display:none}
+.portrait-frame img{width:100%;height:100%;object-fit:contain;transform:none;pointer-events:none}
+.empress-caption{width:auto;padding:0;display:flex;gap:3px;background:#191820ed;border:1px solid #66543d;border-radius:11px;padding:6px 10px 5px}
+.empress-hint{border:0;background:none;font-size:12px;padding:0;display:block}
+.empress-launch:hover .empress-hint{background:none;color:#f2d4a0}
+.drag-hint{display:block;color:#a6a0ad;font-size:9px;white-space:nowrap}
+.desktop-launch{position:absolute;right:0;top:15px;width:33px;height:33px;border-radius:50%;border:1px solid #8b714d;color:#e9c995;background:#23212bdd;font-size:19px;line-height:1;padding:0;box-shadow:0 3px 12px #0005}
+.desktop-launch:hover{background:#43362c}
+dialog.chat{position:fixed;inset:0;margin:auto;padding:0;width:min(760px,calc(100vw - 36px));max-width:none;height:min(800px,calc(100dvh - 40px));max-height:none;min-height:0;border:1px solid #66543d;border-radius:19px;background:#14151c;box-shadow:0 18px 90px #000a;overflow:hidden}
+dialog.chat:not([open]){display:none}
+dialog.chat[open]{display:flex;flex-direction:column}
+dialog.chat::backdrop{background:#08090eb9;backdrop-filter:blur(4px)}
+.chat-head{padding:18px 22px}
+.chat-body{padding:24px clamp(18px,4vw,36px);flex:1}
+.chat-body .welcome{margin-top:clamp(18px,8vh,75px)}
+.chat-head p,.composer p{margin-bottom:0}
+.chat-head .avatar{width:47px;height:47px}
+.composer{padding:16px 22px}
+.message.user{margin-left:clamp(20px,12%,90px)}
+.message p{margin:0;color:var(--text);font-size:15px}
+body.chat-open{overflow:hidden}
+@media(min-width:851px) and (max-width:1100px){.layout{grid-template-columns:175px minmax(0,1fr)}}
+@media(max-width:850px){.layout{grid-template-columns:1fr}}
+@media(max-width:670px){
+ .empress-panel{width:108px;inset:auto 12px calc(13px + env(safe-area-inset-bottom)) auto}
+ .empress-kicker{display:none}
+ .empress-launch{width:100%;background:transparent;overflow:visible;padding:0;box-shadow:none;border:0}
+ .portrait-frame{width:100%;height:auto;aspect-ratio:1/1;overflow:visible}
+ .portrait-frame img{width:100%;height:100%;transform:none}
+ .empress-caption{padding:5px 8px;gap:2px}.empress-hint{font-size:10px}.drag-hint{font-size:8px}
+ .desktop-launch{top:0;width:28px;height:28px;font-size:16px}
+ dialog.chat{width:calc(100vw - 16px);height:calc(100dvh - 16px);border-radius:14px}
+ .chat-head{padding:12px 14px}.chat-body{padding:14px}.composer{padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+ .chat-head .avatar{width:42px;height:42px}
+}
+@media(prefers-reduced-motion:no-preference){dialog.chat[open]{animation:chat-appear .16s ease-out}@keyframes chat-appear{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:scale(1)}}}
