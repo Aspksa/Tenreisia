@@ -39,6 +39,7 @@ def native_image(web, cache, pose, size):
     fd, filename=tempfile.mkstemp(suffix=".png",dir=cache)
     os.close(fd)
     tmp=Path(filename)
+    tmp.unlink()
     try:
         _resize_windows(source,tmp,size)
         if not valid(tmp):raise OSError("Invalid resized portrait")
