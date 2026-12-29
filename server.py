@@ -68,6 +68,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS sealed_requests(id TEXT PRIMARY KEY, created TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS request_errors(id TEXT PRIMARY KEY, code TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS request_drafts(id TEXT PRIMARY KEY, revision INTEGER NOT NULL);
             """)
             c.execute("UPDATE requests SET state='unknown' WHERE state='pending'")
 
@@ -98,6 +99,7 @@ class Store:
                 avatar_catalog=avatar_catalog.CATALOG,
                 message_count=c.execute("SELECT count(*) FROM messages").fetchone()[0],
                 draft=(c.execute("SELECT value FROM settings WHERE key='draft'").fetchone() or [""])[0],
+                draft_revision=self.draft_revision(c),
                 uncertain=c.execute("SELECT count(*) FROM requests WHERE state='unknown'").fetchone()[0],
                 categories=list(CATEGORIES))
 
@@ -127,6 +129,8 @@ class Store:
 
     def request_result(self,c,row):
         result=dict(row)
+        revision=c.execute("SELECT revision FROM request_drafts WHERE id=?",(result["id"],)).fetchone()
+        if revision:result["draft_revision"]=revision[0]
         if result["state"]=="unknown":
             error=c.execute("SELECT code FROM request_errors WHERE id=?",(result["id"],)).fetchone()
             result["diagnostic"]=diag.MESSAGES.get(error[0] if error else "interrupted",diag.MESSAGES["interrupted"])
@@ -185,11 +189,27 @@ class Store:
         except ValueError as exc:
             raise InputError(str(exc)) from exc
 
-    def savedraft(self, text):
-        text = field(text, 12000, allow_empty=True)
+    def draft_revision(self,c):
+        row=c.execute("SELECT value FROM settings WHERE key='draft_revision'").fetchone()
+        try:return int(row[0]) if row else 0
+        except (ValueError,TypeError):return 0
+
+    def write_draft(self,c,text,revision=None):
+        # Caller starts a write transaction before reading the current revision.
+        text=field(text,12000,allow_empty=True)
+        current=self.draft_revision(c)
+        revision=current+1 if revision is None else validate_draft_revision(revision)
+        if revision<=current:
+            old=(c.execute("SELECT value FROM settings WHERE key='draft'").fetchone() or [""])[0]
+            return {"ok":True,"accepted":revision==current and old==text,"revision":current}
+        c.execute("INSERT INTO settings VALUES('draft',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(text,))
+        c.execute("INSERT INTO settings VALUES('draft_revision',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(str(revision),))
+        return {"ok":True,"accepted":True,"revision":revision}
+
+    def savedraft(self,text,revision=None):
         with self.db() as c:
-            c.execute("INSERT INTO settings VALUES('draft',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(text,))
-        return {"ok":True}
+            c.execute("BEGIN IMMEDIATE")
+            return self.write_draft(c,text,revision)
 
     def save_note(self, data):
         title=field(data.get("title"),160)
@@ -238,6 +258,11 @@ def cloud_request(key,path,body=None):
         payload=response.read(5_000_001)
         if len(payload)>5_000_000: raise ValueError("Too large")
         return json.loads(payload)
+
+def validate_draft_revision(value):
+    # JSON-safe integer below 2^53; leave room for the server's clear revision.
+    if type(value) is not int or not 1<=value<=9_000_000_000_000_000:raise InputError("Неверная версия черновика.")
+    return value
 
 def validate_position(v):
     if not isinstance(v,dict):raise InputError("Неверное положение аватара.")
@@ -349,9 +374,13 @@ class App:
     def start_stream(self,data):
         ident=field(data.get("request_id"),80)
         if data.get("send_action") is not True:raise InputError("Отправка требует явного действия.")
-        prompt=field(data.get("text"),12000);model=field(data.get("model"),512)
+        raw=field(data.get("text"),12000,allow_empty=True)
+        prompt=field(raw,12000);model=field(data.get("model"),512)
+        revision=data.get("draft_revision")
+        if revision is not None:revision=validate_draft_revision(revision)
         with self.lock:
             with self.store.db() as c:
+                c.execute("BEGIN IMMEDIATE")
                 existing=c.execute("SELECT id,prompt,model,state,answer,created FROM requests WHERE id=?",(ident,)).fetchone()
                 if existing:
                     if existing["prompt"]!=prompt or existing["model"]!=model:raise InputError("Идентификатор уже принадлежит другому запросу.")
@@ -362,6 +391,9 @@ class App:
                 if not self.key or model not in self.models:raise InputError("Сначала выбери модель в настройках.")
                 messages=self.store.preview(model,prompt);key=self.key
                 c.execute("INSERT INTO requests VALUES(?,?,?,?,?,?)",(ident,prompt,model,"pending","",now()))
+                if revision is not None:
+                    self.store.write_draft(c,raw,revision)
+                    c.execute("INSERT INTO request_drafts VALUES(?,?)",(ident,revision))
             self.signal_update()
             # The worker is independent of the browser request or tab lifetime.
             try:threading.Thread(target=self._stream_worker,args=(ident,model,prompt,messages,key),daemon=True).start()
@@ -399,7 +431,15 @@ class App:
             claimed=c.execute("UPDATE requests SET state='done',answer=? WHERE id=? AND state='pending'",(answer,ident))
             if claimed.rowcount!=1:return
             c.executemany("INSERT INTO messages(role,content,model,created) VALUES(?,?,?,?)",[("user",prompt,model,now()),("assistant",answer,model,now())])
-            c.execute("UPDATE settings SET value='' WHERE key='draft' AND value=?",(prompt,))
+            submitted=c.execute("SELECT revision FROM request_drafts WHERE id=?",(ident,)).fetchone()
+            if submitted:
+                current=self.store.draft_revision(c)
+                draft=(c.execute("SELECT value FROM settings WHERE key='draft'").fetchone() or [""])[0]
+                if current==submitted[0] and draft.strip()==prompt:
+                    self.store.write_draft(c,"")
+            else:
+                changed=c.execute("UPDATE settings SET value='' WHERE key='draft' AND value=?",(prompt,))
+                if changed.rowcount: c.execute("INSERT INTO settings VALUES('draft_revision',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(str(self.store.draft_revision(c)+1),))
         with self.lock:self.diagnostic=diag.report("generation_ok","generation")
         self.signal_update()
 
@@ -532,7 +572,10 @@ def make_handler(app):
             self.send_header("Referrer-Policy","no-referrer")
             self.send_header("X-Frame-Options","DENY")
             self.send_header("Content-Security-Policy","default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-            self.end_headers(); self.wfile.write(payload)
+            try:self.end_headers(); self.wfile.write(payload)
+            except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
+                # Reload/close after a committed local request is not a server error.
+                self.close_connection=True
 
         def allowed(self):
             expected="127.0.0.1:"+str(self.server.server_port)
@@ -593,7 +636,7 @@ def make_handler(app):
                 if not isinstance(obj,dict): raise InputError("Неверный формат.")
                 routes={"/api/note":lambda:app.store.save_note(obj),
                         "/api/delete":lambda:app.store.delete_note(field(obj.get("id"),80)),
-                        "/api/draft":lambda:app.store.savedraft(obj.get("text")),
+                        "/api/draft":lambda:app.store.savedraft(obj.get("text"),obj.get("revision")),
                         "/api/avatar-position":lambda:app.store.save_avatar_position(obj),
                         "/api/chat-geometry":lambda:app.store.save_chat_geometry(obj),
                         "/api/chat-model":lambda:app.select_model(obj),

@@ -1,7 +1,7 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const token=document.querySelector("meta[name=tenreisia-token]").content;
-let state={notes:[],messages:[],categories:[],cloud:{models:[]},draft:""},section="",editing=null,toastTimer,modelId="",sending=false,draftQueue=Promise.resolve();
+let state={notes:[],messages:[],categories:[],cloud:{models:[]},draft:""},section="",editing=null,toastTimer,modelId="",sending=false;
 async function api(path,body) {
   const r=await fetch("/api/"+path,{method:body===undefined?"GET":"POST",headers:{"X-Tenreisia":token,"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
   const data=await r.json();if(!r.ok){const err=Error(data.error||"Ошибка приложения.");err.status=r.status;throw err;}return data;
@@ -179,7 +179,7 @@ function renderMessages(){
   knownMessages=new Set(state.messages.map(m=>m.id));
   renderLive();
 }
-async function refresh(first=false){state=await api("state");if(first){$("draft").value=state.draft;avatarPosition=state.avatar_position||{x:1,y:1};chatWindow=state.chat_geometry||{...DEFAULT_CHAT_WINDOW};modelId=state.cloud.selected_model||"";chatView={...DEFAULT_CHAT_VIEW,...(state.chat_view||{})};readingPosition=state.chat_reading||{bottom:true,message_id:0,offset:0};readingReady=true;applyChatView();}avatarPrefs=state.avatar_preferences||avatarPrefs;desktopActive=!!state.desktop?.active;renderCategories();renderNotes();renderCloud();renderMessages();renderAvatar();
+async function refresh(first=false){state=await api("state");if(first){restoreDraft();avatarPosition=state.avatar_position||{x:1,y:1};chatWindow=state.chat_geometry||{...DEFAULT_CHAT_WINDOW};modelId=state.cloud.selected_model||"";chatView={...DEFAULT_CHAT_VIEW,...(state.chat_view||{})};readingPosition=state.chat_reading||{bottom:true,message_id:0,offset:0};readingReady=true;applyChatView();}avatarPrefs=state.avatar_preferences||avatarPrefs;desktopActive=!!state.desktop?.active;renderCategories();renderNotes();renderCloud();renderMessages();renderAvatar();
   if(first){resizeDraft();recoverLatest(state.latest_request);}
   if(state.uncertain&&!sending&&!first)$("chat-warning").textContent="Есть запросы с неизвестным результатом. Автоповтор отключён.";
 }
@@ -582,9 +582,83 @@ $("avatar-profile-delete").onclick=()=>{
 $("avatar-dialog").addEventListener("close",()=>{if(prefsTimer)persistAvatarPrefs();});
 setInterval(async()=>{if(!desktopActive)return;try{const r=await api("desktop/status");if(!r.active){desktopActive=false;const latest=await api("state");avatarPrefs=latest.avatar_preferences||avatarPrefs;renderAvatar();}}catch{}},2500);
 function openSettings(){if($("cloud-dialog").open)return;selectSettingsTab("model");$("api-key").value="";$("cloud-error").textContent="";renderCloud();$("cloud-dialog").showModal();}
-function saveDraft(){const v=$("draft").value;draftQueue=draftQueue.catch(()=>{}).then(async()=>{await api("draft",{text:v});$("draft-state").textContent="";}).catch(()=>{$("draft-state").textContent="Не сохранено — проверь запуск";});return draftQueue;}
+// Keep the newest edit, never a request per keystroke. A local recovery buffer
+// protects text even if the tab reloads before SQLite has accepted that edit.
+const draftBufferKey="tenreisia.draft-buffer.v1";
+let draftRevision=0,draftDirty=false,draftTimer=null,draftFlight=false,draftResizeFrame=0;
+function readDraftBuffer(){
+  try{
+    const v=JSON.parse(localStorage.getItem(draftBufferKey)||"null");
+    return v&&typeof v.text==="string"&&v.text.length<=12000&&Number.isSafeInteger(v.revision)&&v.revision>0?v:null;
+  }catch{return null;}
+}
+function bufferDraft(){
+  try{
+    const previous=readDraftBuffer();
+    if(!previous||previous.revision<=draftRevision)localStorage.setItem(draftBufferKey,JSON.stringify({revision:draftRevision,text:$("draft").value}));
+    return true;
+  }catch{return false;}
+}
+function clearDraftBuffer(revision){
+  try{const entry=readDraftBuffer();if(entry&&entry.revision<=revision)localStorage.removeItem(draftBufferKey);}catch{}
+}
+function nextDraftRevision(){
+  draftRevision=Math.max(Date.now()*1000,draftRevision+2,(state.draft_revision||0)+2,(readDraftBuffer()?.revision||0)+2);
+  return draftRevision;
+}
+function restoreDraft(){
+  const local=readDraftBuffer(),saved=state.draft_revision||0;
+  draftRevision=saved;
+  if(local&&(local.revision>saved||(local.revision===saved&&local.text!==(state.draft||"")))){
+    draftRevision=local.revision;$("draft").value=local.text;
+    if(local.revision===saved){nextDraftRevision();bufferDraft();}
+    draftDirty=true;scheduleDraft();
+  }else{
+    $("draft").value=state.draft||"";draftDirty=false;clearDraftBuffer(saved);
+  }
+}
+function scheduleDraft(delay=180){
+  clearTimeout(draftTimer);draftTimer=setTimeout(flushDraft,delay);
+}
+async function flushDraft(){
+  clearTimeout(draftTimer);draftTimer=null;
+  if(draftFlight||!draftDirty)return;
+  const revision=draftRevision,text=$("draft").value;
+  draftFlight=true;draftDirty=false;
+  try{
+    const result=await api("draft",{text,revision});
+    if(revision===draftRevision){
+      if(result.accepted){clearDraftBuffer(revision);$("draft-state").textContent="";}
+      else if(result.revision>=revision){
+        // A newer edit/terminal response won in SQLite. Do not retry stale text.
+        $("draft-state").textContent="В базе есть более новый черновик.";
+      }
+    }
+  }catch{
+    if(revision===draftRevision){draftDirty=true;$("draft-state").textContent=readDraftBuffer()?.revision===revision?"Черновик сохранён в браузере. Сервер недоступен.":"Черновик пока не сохранён. Проверь запуск.";}
+  }finally{
+    draftFlight=false;
+    if(draftDirty&&draftRevision!==revision)scheduleDraft(0);
+  }
+}
+function preserveDraft(){
+  nextDraftRevision();draftDirty=true;
+  const backed=bufferDraft();
+  if(!backed)$("draft-state").textContent="Локальное хранилище недоступно; сохраняю в базе.";
+  scheduleDraft();
+}
+function flushOnExit(){
+  const entry=readDraftBuffer();
+  if(!entry||entry.revision!==draftRevision)return;
+  // This can run concurrently with an older save; SQLite rejects stale revisions.
+  fetch("/api/draft",{method:"POST",headers:{"X-Tenreisia":token,"Content-Type":"application/json"},
+    keepalive:true,body:JSON.stringify(entry)}).catch(()=>{});
+}
+window.addEventListener("pagehide",flushOnExit);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")flushOnExit();});
 function resizeDraft(){const field=$("draft");field.style.height="auto";const height=Math.min(160,Math.max(58,field.scrollHeight));field.style.height=height+"px";}
-$("draft").addEventListener("input",()=>{resizeDraft();syncSendState();saveDraft();});
+function queueDraftResize(){if(!draftResizeFrame)draftResizeFrame=requestAnimationFrame(()=>{draftResizeFrame=0;resizeDraft();});}
+$("draft").addEventListener("input",()=>{queueDraftResize();syncSendState();preserveDraft();});
 $("draft").addEventListener("keydown",e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();if(!$("send").disabled)$("send").click();}});
 $("all").onclick=()=>choose("");$("search").oninput=renderNotes;$("new-note").onclick=()=>openNote();$("settings").onclick=openSettings;$("chat-settings").onclick=openSettings;$("welcome-settings").onclick=openSettings;
 document.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>$(""+b.dataset.close).close());
@@ -605,7 +679,7 @@ $("model").onchange=e=>{
     if(revision===modelChangeRevision){state.cloud=latest;modelId=latest.selected_model||"";renderCloud();renderMessages();$("cloud-error").textContent="";}
   }).catch(err=>{if(revision===modelChangeRevision){$("cloud-error").textContent=err.message;}});
 };
-let liveRequest=null,activeRequestId="",pollTimer=null,pollEpoch=0;
+let liveRequest=null,activeRequestId="",pollTimer=null,pollEpoch=0,liveFrame=0;
 const pendingKey="tenreisia.active-request.v1";
 function rememberedRequest(){
   try{const id=localStorage.getItem(pendingKey);return id&&/^[a-zA-Z0-9_-]{1,80}$/.test(id)?id:"";}catch{return "";}
@@ -649,12 +723,18 @@ function renderLive(){
   if(chat.open){if(stay)target.scrollTop=target.scrollHeight;else target.scrollTop=before;syncLatest();}
 }
 function clearLive(){
+  if(liveFrame){cancelAnimationFrame(liveFrame);liveFrame=0;}
   liveRequest=null;
   renderLive();
 }
 function setLive(request){
-  if(liveRequest?.id!==request.id)clearLive();
-  liveRequest=request;renderLive();
+  const same=liveRequest?.id===request.id;
+  if(!same)clearLive();
+  liveRequest=request;
+  if(!same||request.state!=="pending"){
+    if(liveFrame){cancelAnimationFrame(liveFrame);liveFrame=0;}
+    renderLive();
+  }else if(!liveFrame)liveFrame=requestAnimationFrame(()=>{liveFrame=0;renderLive();});
 }
 function schedulePoll(id,epoch,delay=240,missing=0){
   clearTimeout(pollTimer);pollTimer=setTimeout(()=>pollRequest(id,epoch,missing),delay);
@@ -662,7 +742,7 @@ function schedulePoll(id,epoch,delay=240,missing=0){
 async function finishStream(request,epoch){
   if(epoch!==pollEpoch)return;
   // Do not discard the displayed partial until the already committed history can be read.
-  const previous=liveRequest;liveRequest=null;
+  const previous=liveRequest;if(liveFrame){cancelAnimationFrame(liveFrame);liveFrame=0;}liveRequest=null;
   try{
     await refresh();
     renderLive();
@@ -670,7 +750,13 @@ async function finishStream(request,epoch){
     liveRequest=previous;renderLive();throw err;
   }
   if(epoch!==pollEpoch)return;
-  if($("draft").value.trim()===request.prompt&&state.draft===""){$("draft").value="";resizeDraft();}
+  if($("draft").value.trim()===request.prompt&&state.draft===""&&
+      (request.draft_revision===undefined?!draftDirty:draftRevision<=request.draft_revision)){
+    $("draft").value="";draftDirty=false;clearTimeout(draftTimer);draftTimer=null;
+    clearDraftBuffer(state.draft_revision||draftRevision);
+    draftRevision=Math.max(draftRevision,state.draft_revision||0);resizeDraft();
+    $("draft-state").textContent="";
+  }
   forgetRequest(request.id);activeRequestId="";setSending(false);renderCloud();
   $("chat-warning").textContent=state.uncertain?"Есть запросы с неизвестным результатом.":"";
   if(state.latest_request?.state==="pending")recoverLatest(state.latest_request);
@@ -690,6 +776,7 @@ async function acceptStatus(r,id,epoch){
   }
   if(r.state==="sealed"){
     clearLive();forgetRequest(id);activeRequestId="";setSending(false);
+    if($("draft").value){draftDirty=true;scheduleDraft(0);}
     $("chat-warning").textContent="Запрос не был принят. Поздняя отправка заблокирована. Новый запрос только вручную.";
     return true;
   }
@@ -763,14 +850,17 @@ function recoverLatest(request){
 async function sendOnce(){
   if(sending||$("send").disabled)return;
   if(rememberedRequest()){recoverLatest(state.latest_request);return;}
-  const text=$("draft").value.trim(),model=modelId,id=crypto.randomUUID(),epoch=++pollEpoch;
+  const raw=$("draft").value,text=raw.trim(),model=modelId,id=crypto.randomUUID(),epoch=++pollEpoch;
   try{rememberRequest(id);}catch{$("chat-warning").textContent="Не удалось сохранить ID запроса. Разреши локальное хранилище браузера.";return;}
+  // This revision and the request are committed together on the server.
+  // Never wait for the background draft writer before invoking the explicit send.
+  const revision=nextDraftRevision();bufferDraft();
+  clearTimeout(draftTimer);draftTimer=null;draftDirty=false;
   activeRequestId=id;setSending(true);
   setLive({id,prompt:text,answer:"",model,state:"pending",created:new Date().toISOString()});
   $("chat-warning").textContent="Тэнрейсия готовит ответ…";
   try{
-    await saveDraft();
-    const r=await api("start-stream",{text,model,request_id:id,send_action:true});
+    const r=await api("start-stream",{text:raw,model,request_id:id,send_action:true,draft_revision:revision});
     if(!currentRequest(id,epoch))return;
     if(await acceptStatus(r,id,epoch))return;
     watchEvents(id,epoch);
@@ -778,6 +868,7 @@ async function sendOnce(){
     if(!currentRequest(id,epoch))return;
     if(err.status===400||err.status===403){
       clearLive();forgetRequest(id);activeRequestId="";setSending(false);$("chat-warning").textContent=err.message;
+      if($("draft").value){draftDirty=true;scheduleDraft(0);}
       try{await refresh();recoverLatest(state.latest_request);}catch{}
     }else{
       $("chat-warning").textContent="Проверяю состояние запроса. Повторной отправки не будет.";watchEvents(id,epoch);
