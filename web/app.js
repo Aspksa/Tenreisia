@@ -46,8 +46,11 @@ async function refresh(first=false){state=await api("state");if(first){$("draft"
   if(state.uncertain)$("chat-warning").textContent="Есть запросы с неизвестным результатом. Автоповтор отключён.";
 }
 function openNote(n){editing=n?.id||null;$("note-heading").textContent=n?"Редактировать запись":"Новая запись";$("note-title").value=n?.title||"";$("note-body").value=n?.body||"";$("note-error").textContent="";$("note-category").replaceChildren(...state.categories.map(c=>{const o=el("option","",c);o.value=c;return o;}));$("note-category").value=n?.category||section||state.categories[0];$("delete-note").hidden=!n;$("note-dialog").showModal();$("note-title").focus();}
-let avatarPosition={x:1,y:1},avatarPrefs={size:240,opacity:100,particles:25,motion:true},desktopActive=false,drag=null,suppressClick=false,avatarRevision=0,avatarQueue=Promise.resolve(),longPressTimer=null;
+let avatarPosition={x:1,y:1},avatarPrefs={size:240,opacity:100,particles:25,motion:true,quality:"hd",glow:false,shimmer:false,petals:false,float:false,pulse:true,locked:false,profiles:{}},desktopActive=false,drag=null,suppressClick=false,avatarRevision=0,avatarQueue=Promise.resolve(),longPressTimer=null,blockDialogClick=false;
 const panel=$("empress-panel"),avatar=$("open-chat"),chat=$("chat-panel");
+// The touch that opened a modal must never activate a newly revealed control.
+document.addEventListener("pointerdown",e=>{if($("avatar-dialog").contains(e.target))blockDialogClick=false;},true);
+document.addEventListener("click",e=>{if(blockDialogClick&&$("avatar-dialog").open&&e.detail>0){e.preventDefault();e.stopImmediatePropagation();blockDialogClick=false;}},true);
 const clamp=v=>Math.min(1,Math.max(0,v));
 function setAvatarPosition(){
   if(panel.hidden)return;
@@ -97,20 +100,21 @@ avatar.addEventListener("pointerdown",e=>{
   clearTimeout(longPressTimer);
   if(e.pointerType==="touch")longPressTimer=setTimeout(()=>{
     if(!drag||drag.moved)return;
-    drag.longPressed=true;suppressClick=true;openAvatarSettings();
+    drag.longPressed=true;suppressClick=true;blockDialogClick=true;openAvatarSettings();
   },550);
 });
 avatar.addEventListener("pointermove",e=>{
   if(!drag||drag.id!==e.pointerId)return;
   const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
   if(drag.longPressed||(!drag.moved&&Math.hypot(dx,dy)<7))return;
+  if(avatarPrefs.locked){clearTimeout(longPressTimer);drag.blocked=true;return;}
   clearTimeout(longPressTimer);drag.moved=true;panel.classList.add("dragging");
   positionFromPixels(drag.left+dx,drag.top+dy);
 });
 function endDrag(e){
   if(!drag||drag.id!==e.pointerId)return;
-  const moved=drag.moved,longPressed=drag.longPressed;clearTimeout(longPressTimer);drag=null;panel.classList.remove("dragging");
-  if(longPressed){suppressClick=true;setTimeout(()=>suppressClick=false,400);return;}
+  const moved=drag.moved,longPressed=drag.longPressed,blocked=drag.blocked;clearTimeout(longPressTimer);drag=null;panel.classList.remove("dragging");
+  if(longPressed||blocked){suppressClick=true;setTimeout(()=>suppressClick=false,400);return;}
   if(moved){suppressClick=true;setTimeout(()=>suppressClick=false,350);
     const revision=++avatarRevision;const pos={...avatarPosition};
     avatarQueue=avatarQueue.catch(()=>{}).then(()=>api("avatar-position",pos)).catch(()=>{if(revision===avatarRevision)toast("Положение не сохранено.");});
@@ -134,12 +138,24 @@ $("reset-avatar").onclick=async()=>{
 const avatarSizes=[160,180,200,220,240,280,320,360,400,440];
 let prefsQueue=Promise.resolve(),prefsTimer=null,prefsRevision=0;
 function renderAvatarEffects(){
+  panel.dataset.locked=String(avatarPrefs.locked);
+  $("portrait-close").classList.toggle("ai-working",sending&&avatarPrefs.pulse);
+  $("portrait-close").classList.toggle("static-working",!avatarPrefs.motion);
+  const source=avatarPrefs.quality==="balanced"?"/empress-balanced.webp":"/empress.webp";
+  $("avatar-resolution").textContent=avatarPrefs.quality==="balanced"?"Экономичный · 440 × 440":"Оригинал · 1254 × 1254 · без потерь";
   panel.style.setProperty("--avatar-width",avatarPrefs.size+"px");
   panel.style.setProperty("--avatar-mobile-width",Math.round(avatarPrefs.size*.60)+"px");
   const preview=document.querySelector(".preview-art");
   preview.style.setProperty("--preview-width",Math.round(116+((avatarPrefs.size-160)/280)*62)+"px");
   for(const art of document.querySelectorAll(".avatar-art")){
     art.dataset.motion=String(avatarPrefs.motion);
+    for(const key of ["glow","shimmer","petals","float"])art.dataset[key]=String(avatarPrefs[key]);
+    art.dataset.pulse=String(avatarPrefs.pulse&&sending);
+    for(const img of art.querySelectorAll("img"))if(img.getAttribute("src")!==source)img.setAttribute("src",source);
+    const petals=art.querySelector(".avatar-petals");
+    if(avatarPrefs.petals&&petals.childElementCount===0){
+      for(let i=0;i<7;i++){const leaf=el("i");leaf.style.setProperty("--x",(10+i*13)+"%");leaf.style.setProperty("--y",(17+(i*29)%65)+"%");leaf.style.setProperty("--delay",(-i*.8)+"s");petals.append(leaf);}
+    } else if(!avatarPrefs.petals)petals.replaceChildren();
     art.style.setProperty("--portrait-opacity",String(avatarPrefs.opacity/100));
     const count=Math.ceil(avatarPrefs.particles*12/100);
     const layer=art.querySelector(".avatar-particles");
@@ -166,25 +182,67 @@ function syncAvatarControls(){
   $("avatar-opacity").value=String(avatarPrefs.opacity);$("avatar-opacity-value").textContent=avatarPrefs.opacity+"%";
   $("avatar-particles").value=String(avatarPrefs.particles);$("avatar-particles-value").textContent=avatarPrefs.particles+"%";
   $("avatar-motion").checked=avatarPrefs.motion;
+  $("avatar-quality").value=avatarPrefs.quality;
+  const selectedPreset=Object.entries(state.avatar_presets||{}).find(([name,preset])=>Object.keys(preset).every(key=>avatarPrefs[key]===preset[key]));
+  $("avatar-preset").value=selectedPreset?.[0]||"";
+  for(const key of ["glow","shimmer","petals","float","pulse","locked"])$("avatar-"+key).checked=!!avatarPrefs[key];
+  const profiles=$("avatar-profile-select"),selected=profiles.value;
+  profiles.replaceChildren(new Option("Выбрать сохранённый…",""),...Object.keys(avatarPrefs.profiles||{}).map(name=>new Option(name,name)));
+  if(Object.hasOwn(avatarPrefs.profiles||{},selected))profiles.value=selected;
+  $("avatar-profile-load").disabled=$("avatar-profile-delete").disabled=!profiles.value;
 }
 function persistAvatarPrefs(){
   clearTimeout(prefsTimer);prefsTimer=null;
-  const revision=++prefsRevision,copy={...avatarPrefs};
+  const revision=++prefsRevision,copy=JSON.parse(JSON.stringify(avatarPrefs));
   $("avatar-save-state").textContent="Сохранение…";
   prefsQueue=prefsQueue.catch(()=>{}).then(()=>api("avatar-preferences",copy)).then(()=>{
     if(revision===prefsRevision)$("avatar-save-state").textContent="Сохранено локально";
   }).catch(e=>{if(revision===prefsRevision)$("avatar-save-state").textContent=e.message;});
 }
 function changeAvatarPrefs(){
-  avatarPrefs={size:avatarSizes[Number($("avatar-size-range").value)],
-    opacity:Number($("avatar-opacity").value),particles:Number($("avatar-particles").value),motion:$("avatar-motion").checked};
+  avatarPrefs={...avatarPrefs,size:avatarSizes[Number($("avatar-size-range").value)],
+    opacity:Number($("avatar-opacity").value),particles:Number($("avatar-particles").value),motion:$("avatar-motion").checked,quality:$("avatar-quality").value};
+  for(const key of ["glow","shimmer","petals","float","pulse","locked"])avatarPrefs[key]=$("avatar-"+key).checked;
   renderAvatar();
   $("avatar-save-state").textContent="Сохранение…";clearTimeout(prefsTimer);prefsTimer=setTimeout(persistAvatarPrefs,220);
 }
-for(const id of ["avatar-size-range","avatar-opacity","avatar-particles","avatar-motion"]){
+for(const id of ["avatar-size-range","avatar-opacity","avatar-particles","avatar-motion","avatar-quality","avatar-glow","avatar-shimmer","avatar-petals","avatar-float","avatar-pulse","avatar-locked"]){
   $(id).addEventListener("input",changeAvatarPrefs);
   $(id).addEventListener("change",()=>{changeAvatarPrefs();persistAvatarPrefs();});
 }
+const avatarTabs=["look","effects","behavior"];
+function selectAvatarTab(tab,focus=false){
+  for(const name of avatarTabs){
+    const active=name===tab,b=$("avatar-tab-"+name);
+    b.setAttribute("aria-selected",String(active));b.tabIndex=active?0:-1;$("avatar-"+name).hidden=!active;
+    if(active&&focus)b.focus();
+  }
+}
+for(const name of avatarTabs){
+  const button=$("avatar-tab-"+name);button.onclick=()=>selectAvatarTab(name);
+  button.onkeydown=e=>{if(["ArrowLeft","ArrowRight","Home","End"].includes(e.key)){e.preventDefault();const ix=avatarTabs.indexOf(name);selectAvatarTab(avatarTabs[e.key==="Home"?0:e.key==="End"?2:(ix+(e.key==="ArrowLeft"?2:1))%3],true);}};
+}
+$("avatar-preset").onchange=()=>{
+  const preset=state.avatar_presets?.[$("avatar-preset").value];
+  if(preset){avatarPrefs={...avatarPrefs,...preset};renderAvatar();persistAvatarPrefs();}
+};
+$("avatar-profile-select").onchange=()=>{$("avatar-profile-load").disabled=$("avatar-profile-delete").disabled=!$("avatar-profile-select").value;};
+$("avatar-profile-save").onclick=()=>{
+  const name=$("avatar-profile-name").value.trim();
+  if(!name||name.length>36||["__proto__","constructor","prototype"].includes(name)){toast("Введи название профиля.");return;}
+  if(Object.hasOwn(avatarPrefs.profiles,name)&&!confirm("Заменить профиль?"))return;
+  if(!Object.hasOwn(avatarPrefs.profiles,name)&&Object.keys(avatarPrefs.profiles).length>=12){toast("Можно сохранить до 12 профилей.");return;}
+  const {profiles,...appearance}=avatarPrefs;
+  avatarPrefs={...avatarPrefs,profiles:{...profiles,[name]:appearance}};$("avatar-profile-name").value="";renderAvatar();$("avatar-profile-select").value=name;$("avatar-profile-select").onchange();persistAvatarPrefs();
+};
+$("avatar-profile-load").onclick=()=>{
+  const name=$("avatar-profile-select").value;if(!Object.hasOwn(avatarPrefs.profiles,name))return;
+  avatarPrefs={...avatarPrefs,...avatarPrefs.profiles[name]};renderAvatar();persistAvatarPrefs();
+};
+$("avatar-profile-delete").onclick=()=>{
+  const name=$("avatar-profile-select").value;if(!Object.hasOwn(avatarPrefs.profiles,name)||!confirm("Удалить профиль?"))return;
+  const profiles={...avatarPrefs.profiles};delete profiles[name];avatarPrefs={...avatarPrefs,profiles};renderAvatar();persistAvatarPrefs();
+};
 $("avatar-dialog").addEventListener("close",()=>{if(prefsTimer)persistAvatarPrefs();});
 setInterval(async()=>{if(!desktopActive)return;try{const r=await api("desktop/status");if(!r.active){desktopActive=false;const latest=await api("state");avatarPrefs=latest.avatar_preferences||avatarPrefs;renderAvatar();}}catch{}},2500);
 function openSettings(){$("api-key").value="";$("cloud-error").textContent="";$("cloud-dialog").showModal();}
@@ -198,8 +256,8 @@ $("cloud-form").onsubmit=async e=>{e.preventDefault();$("connect").disabled=true
 $("disconnect").onclick=async()=>{try{state.cloud=await api("disconnect",{});modelId="";renderCloud();renderMessages();$("cloud-dialog").close();toast("Модель отключена");}catch(err){$("cloud-error").textContent=err.message;}};
 $("model").onchange=e=>modelId=e.target.value;
 $("send").onclick=async()=>{if(sending)return;try{preview=await api("preview",{text:$("draft").value,model:$("model").value});$("preview-model").textContent=preview.model;$("preview-text").textContent=preview.messages.map(m=>m.role.toUpperCase()+"\n"+m.content).join("\n\n");$("preview-dialog").showModal();}catch(err){toast(err.message);}};
-$("approve").onclick=async()=>{if(!preview||sending)return;sending=true;$("approve").disabled=true;$("send").disabled=true;
+$("approve").onclick=async()=>{if(!preview||sending)return;sending=true;renderAvatarEffects();$("approve").disabled=true;$("send").disabled=true;
   const p=preview;preview=null;$("preview-dialog").close();$("chat-warning").textContent="Тэнрейсия готовит ответ…";
   const requestId=crypto.randomUUID();try{await saveDraft();const r=await api("send",{token:p.token,request_id:requestId,approved:true});if(r.state==="done"){const sent=p.messages.at(-1).content;if($("draft").value.trim()===sent){$("draft").value="";await saveDraft();}await refresh();$("messages").scrollTop=$("messages").scrollHeight;$("chat-warning").textContent=state.uncertain?"Есть запросы с неизвестным результатом.":"";
-  }else{$("chat-warning").textContent="Ответ не подтверждён. Повторную отправку не выполняю.";}}catch(err){$("chat-warning").textContent="Результат не подтверждён. "+err.message;}finally{sending=false;$("approve").disabled=false;renderCloud();}};
+  }else{$("chat-warning").textContent="Ответ не подтверждён. Повторную отправку не выполняю.";}}catch(err){$("chat-warning").textContent="Результат не подтверждён. "+err.message;}finally{sending=false;renderAvatarEffects();$("approve").disabled=false;renderCloud();}};
 refresh(true).then(()=>{if(new URLSearchParams(location.search).get("chat")==="1")toggleChat(true);}).catch(e=>toast(e.message));
