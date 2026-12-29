@@ -8,7 +8,7 @@
 <div class="intro"><div class="eyebrow"><span class="line"></span> ТВОЯ БАЗА ЗНАНИЙ</div><h1 id="workspace-title">Пространство знаний</h1><p>Храни важное. Возвращайся к идеям. Создавай собственную историю.</p></div>
 <div class="stats"><div><span>Заметки</span><strong id="noteCount">0</strong><small>в локальной базе</small></div><div><span>Разделы</span><strong id="categoryCount">6</strong><small>для твоих знаний</small></div><div><span>Диалог</span><strong id="messageCount">0</strong><small>сохранённых сообщений</small></div></div>
 <div class="collection"><div class="collection-top"><div><h2 id="list-title">Записи</h2><p id="list-label">Все разделы</p></div><button class="primary" id="new-note">＋ Запись</button></div><label class="search"><span>⌕</span><input id="search" placeholder="Поиск по названию и тексту" aria-label="Поиск"></label><div id="notes" class="notes"></div></div>
-<footer>Tenreisia <span>·</span> v1.4 <span>·</span> Локальная веб-версия</footer></section>
+<footer>Tenreisia <span>·</span> v1.5 <span>·</span> Локальная веб-версия</footer></section>
 <aside class="empress-panel" id="empress-panel" aria-label="Тэнрейсия">
 <button id="open-chat" class="empress-launch" aria-controls="chat-panel" aria-expanded="false" aria-label="Открыть чат с Тэнрейсией; правая кнопка — настройки" aria-haspopup="dialog">
 <div class="portrait-frame avatar-art"><div class="avatar-aura" aria-hidden="true"></div><div class="avatar-figure"><img class="portrait-main" src="/empress.webp" alt="Тэнрейсия — черноволосая императрица-лисица в золотом одеянии" draggable="false"><img class="hair-layer hair-left" src="/empress.webp" alt="" aria-hidden="true" draggable="false"><img class="hair-layer hair-right" src="/empress.webp" alt="" aria-hidden="true" draggable="false"></div><div class="avatar-particles" aria-hidden="true"></div><div class="avatar-petals" aria-hidden="true"></div><div class="avatar-shimmer" aria-hidden="true"></div><div class="avatar-pulse" aria-hidden="true"></div></div>
@@ -112,11 +112,13 @@
       <p class="preview-action">Она отложила книгу.</p>
       <p class="preview-thought">Мысль: наконец-то тишина.</p>
       <p class="preview-dialogue">— Поговорим, хозяин?</p>
+      <div class="preview-divider" aria-hidden="true"><i></i></div>
     </div>
     <div class="preview-caption-text">Предпросмотр темы</div>
   </div>
   <div class="chat-view-grid">
     <label for="chat-theme">Тема<select id="chat-theme"><option value="graphite">Графит</option><option value="gold">Чёрное золото</option><option value="night">Императорская ночь</option><option value="scarlet">Алый дворец</option><option value="jade">Лунный нефрит</option><option value="porcelain">Белый фарфор</option><option value="sapphire">Сапфировая ночь</option><option value="amethyst">Аметистовая империя</option><option value="obsidian">Обсидиан</option></select></label>
+    <label for="chat-background">Атмосфера<select id="chat-background"><option value="plain">Чистый фон</option><option value="palace">Дворец</option><option value="stars">Звёздная ночь</option><option value="velvet">Тёмный бархат</option></select></label>
     <label for="chat-font">Размер текста<select id="chat-font"><option value="small">Меньше</option><option value="normal">Обычный</option><option value="large">Крупнее</option></select></label>
     <label for="chat-line-width">Ширина строки<select id="chat-line-width"><option value="narrow">Узкая</option><option value="normal">Обычная</option><option value="wide">Широкая</option></select></label>
     <label for="chat-font-family">Шрифт общения<select id="chat-font-family"><option value="system">Современный</option><option value="serif">Классический</option><option value="book">Книжный</option></select></label>

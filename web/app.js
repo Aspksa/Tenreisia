@@ -80,11 +80,12 @@ function renderRichText(content){
   const isHeading=line=>/^#{1,4}\s+\S/.test(line),
         isList=line=>/^\s*(?:[-*+]\s+|\d+\.\s+)\S/.test(line),
         isQuote=line=>/^>\s?/.test(line),isCode=line=>/^```/.test(line),
-        isScene=line=>chatView.cinematic&&/^(?:#{1,4}\s+)?(?:Сцена|Глава|Часть)\s+\d+/i.test(line),
+        isScene=line=>chatView.cinematic&&/^(?:#{1,4}\s+)?(?:Сцена|Глава|Часть)(?:\s+\d+|\s*[:—–]\s*\S)/i.test(line),
         isDialogue=line=>chatView.cinematic&&/^—\s*\S/.test(line),
-        isThought=line=>chatView.cinematic&&/^\*?(?:Мысль|Мысли|Внутренний голос)\s*:/i.test(line.trim()),
-        isAction=line=>chatView.cinematic&&(/^\*[^*]+\*$/.test(line.trim())||/^Действие\s*:/i.test(line.trim())),
-        isDivider=line=>chatView.cinematic&&/^(?:-{3,}|\*{3,}|_{3,})$/.test(line.trim());
+        isThought=line=>chatView.cinematic&&/^\*{0,2}(?:Мысль|Мысли|Внутренний голос|Внутренние мысли)\*{0,2}\s*:/i.test(line.trim()),
+        isAction=line=>chatView.cinematic&&(/^\*[^*]+\*$/.test(line.trim())||/^\*{0,2}Действие\*{0,2}\s*:/i.test(line.trim())),
+        isDivider=line=>chatView.cinematic&&/^(?:-{3,}|\*{3,}|_{3,})$/.test(line.trim()),
+        isTransition=line=>chatView.cinematic&&/^(?:#{1,4}\s+)?(?:Переход|Смена сцены)\s*:\s*\S/i.test(line.trim());
   while(i<lines.length){
     const line=lines[i];
     if(!line.trim()){i++;continue;}
@@ -94,7 +95,8 @@ function renderRichText(content){
         const pre=el("pre","message-code"),code=el("code","",lines.slice(i+1,closing).join("\n"));pre.append(code);box.append(pre);i=closing+1;continue;
       }
     }
-    if(isDivider(line)){const divider=el("div","scene-divider");divider.setAttribute("role","separator");divider.setAttribute("aria-label","Переход между сценами");box.append(divider);i++;continue;}
+    if(isDivider(line)){const divider=el("div","scene-divider");divider.setAttribute("role","separator");divider.setAttribute("aria-label","Переход между сценами");divider.append(el("i","scene-transition-gem"));box.append(divider);i++;continue;}
+    if(isTransition(line)){const t=el("p","scene-transition");formatInline(t,line.trim().replace(/^#{1,4}\s+/,""));box.append(t);i++;continue;}
     if(isHeading(line)||isScene(line)){const h=el("h3","message-heading"+(isScene(line)?" scene-heading":""));formatInline(h,line.replace(/^#{1,4}\s+/,""));box.append(h);i++;continue;}
     if(isList(line)){
       const ordered=/^\s*\d+\.\s+/.test(line),list=el(ordered?"ol":"ul","message-list");
@@ -112,7 +114,7 @@ function renderRichText(content){
       const p=el("p",isDialogue(line)?"scene-dialogue":isThought(line)?"scene-thought":"scene-action");formatInline(p,line);box.append(p);i++;continue;
     }
     const parts=[line];i++;
-    while(i<lines.length&&lines[i].trim()&&!isHeading(lines[i])&&!isList(lines[i])&&!isQuote(lines[i])&&!isCode(lines[i])&&!isScene(lines[i])&&!isDialogue(lines[i])&&!isThought(lines[i])&&!isAction(lines[i])&&!isDivider(lines[i]))parts.push(lines[i++]);
+    while(i<lines.length&&lines[i].trim()&&!isHeading(lines[i])&&!isList(lines[i])&&!isQuote(lines[i])&&!isCode(lines[i])&&!isScene(lines[i])&&!isDialogue(lines[i])&&!isThought(lines[i])&&!isAction(lines[i])&&!isDivider(lines[i])&&!isTransition(lines[i]))parts.push(lines[i++]);
     const p=el("p");formatInline(p,parts.join("\n"));box.append(p);
   }
   return box;
@@ -132,6 +134,7 @@ function formatDay(m){
 }
 function messageArticle(m){
   const isUser=m.role==="user",article=el("article","message "+(isUser?"user":"assistant"));article.dataset.messageId=String(m.id);
+  if(!isUser&&m.content.length>4000)article.classList.add("long-answer");
   const meta=el("div","message-meta"),label=el("div","sr-only",isUser?"Ты":"Тэнрейсия"),time=el("time","message-time",messageTime(m));
   if(m.created)time.dateTime=m.created;
   meta.append(label,time);
@@ -186,7 +189,7 @@ async function refresh(first=false){state=await api("state");if(first){restoreDr
 function openNote(n){editing=n?.id||null;$("note-heading").textContent=n?"Редактировать запись":"Новая запись";$("note-title").value=n?.title||"";$("note-body").value=n?.body||"";$("note-error").textContent="";$("note-category").replaceChildren(...state.categories.map(c=>{const o=el("option","",c);o.value=c;return o;}));$("note-category").value=n?.category||section||state.categories[0];$("delete-note").hidden=!n;$("note-dialog").showModal();$("note-title").focus();}
 let avatarPosition={x:1,y:1},avatarPrefs={pose:"classic",size:240,opacity:100,particles:25,motion:true,quality:"hd",glow:false,shimmer:false,petals:false,float:false,pulse:true,locked:false,profiles:{}},desktopActive=false,drag=null,suppressClick=false,avatarRevision=0,avatarQueue=Promise.resolve(),longPressTimer=null,blockDialogClick=false;
 const panel=$("empress-panel"),avatar=$("open-chat"),chat=$("chat-panel");
-const DEFAULT_CHAT_STYLE={theme:"graphite",font:"normal",width:"normal",cinematic:true,animate:true,fontFamily:"system",sceneFont:"serif",glow:true};
+const DEFAULT_CHAT_STYLE={theme:"graphite",font:"normal",width:"normal",cinematic:true,animate:true,fontFamily:"system",sceneFont:"serif",glow:true,background:"plain"};
 const DEFAULT_CHAT_VIEW={...DEFAULT_CHAT_STYLE,fullscreen:false,profiles:{}};
 let chatView={...DEFAULT_CHAT_VIEW},readingPosition={bottom:true,message_id:0,offset:0},readingTimer=null,readingQueue=Promise.resolve(),viewQueue=Promise.resolve(),viewRevision=0,readingReady=false,readingMode=false;
 const styleKeys=Object.keys(DEFAULT_CHAT_STYLE);
@@ -214,7 +217,7 @@ function populateStyleProfiles(){
 }
 function applyChatView(){
   for(const key of [...styleKeys,"fullscreen"]){chat.dataset[key]=String(chatView[key]);$("chat-preview").dataset[key]=String(chatView[key]);}
-  $("chat-theme").value=chatView.theme;$("chat-font").value=chatView.font;$("chat-line-width").value=chatView.width;
+  $("chat-theme").value=chatView.theme;$("chat-background").value=chatView.background;$("chat-font").value=chatView.font;$("chat-line-width").value=chatView.width;
   $("chat-font-family").value=chatView.fontFamily;$("chat-scene-font").value=chatView.sceneFont;
   $("chat-cinematic").checked=chatView.cinematic;$("chat-animate").checked=chatView.animate;$("chat-glow").checked=chatView.glow;
   $("chat-fullscreen").setAttribute("aria-pressed",String(chatView.fullscreen));
@@ -228,14 +231,16 @@ function saveChatView(){
   viewQueue=viewQueue.catch(()=>{}).then(()=>api("chat-view",value)).then(()=>{if(revision===viewRevision)$("chat-style-status").textContent="Сохранено локально";}).catch(()=>{if(revision===viewRevision)$("chat-style-status").textContent="Настройки оформления не сохранены.";});
 }
 function applyStyle(value){
-  const saved=currentReading();
+  const saved=currentReading(),oldCinematic=chatView.cinematic;
   chatView={...chatView,...value};
-  applyChatView();timelineKey="";renderMessages();restoreReading(saved);saveChatView();
+  applyChatView();
+  if(chatView.cinematic!==oldCinematic){timelineKey="";renderMessages();if(liveRequest){const live=$("messages").querySelector(".live-text");if(live)delete live.dataset.content;renderLive();}}
+  restoreReading(saved);saveChatView();
 }
 function changeChatView(){
-  applyStyle({theme:$("chat-theme").value,font:$("chat-font").value,width:$("chat-line-width").value,cinematic:$("chat-cinematic").checked,animate:$("chat-animate").checked,fontFamily:$("chat-font-family").value,sceneFont:$("chat-scene-font").value,glow:$("chat-glow").checked});
+  applyStyle({theme:$("chat-theme").value,background:$("chat-background").value,font:$("chat-font").value,width:$("chat-line-width").value,cinematic:$("chat-cinematic").checked,animate:$("chat-animate").checked,fontFamily:$("chat-font-family").value,sceneFont:$("chat-scene-font").value,glow:$("chat-glow").checked});
 }
-for(const id of ["chat-theme","chat-font","chat-line-width","chat-cinematic","chat-animate","chat-font-family","chat-scene-font","chat-glow"])$(id).addEventListener("change",changeChatView);
+for(const id of ["chat-theme","chat-background","chat-font","chat-line-width","chat-cinematic","chat-animate","chat-font-family","chat-scene-font","chat-glow"])$(id).addEventListener("change",changeChatView);
 $("chat-fullscreen").onclick=()=>{const saved=currentReading();chatView={...chatView,fullscreen:!chatView.fullscreen};applyChatView();restoreReading(saved);saveChatView();};
 $("chat-profile").onchange=()=>{$("chat-profile-load").disabled=$("chat-profile-delete").disabled=!$("chat-profile").value;};
 $("chat-profile-save").onclick=()=>{

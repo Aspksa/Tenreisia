@@ -1,14 +1,15 @@
 """Local appearance, named style profiles and reading-position schema."""
 THEMES=("graphite","gold","night","scarlet","jade","porcelain","sapphire","amethyst","obsidian")
 FAMILIES=("system","serif","book")
-DEFAULT_STYLE={"theme":"graphite","font":"normal","width":"normal","cinematic":True,"animate":True,"fontFamily":"system","sceneFont":"serif","glow":True}
+BACKGROUNDS=("plain","palace","stars","velvet")
+DEFAULT_STYLE={"theme":"graphite","font":"normal","width":"normal","cinematic":True,"animate":True,"fontFamily":"system","sceneFont":"serif","glow":True,"background":"plain"}
 DEFAULT_VIEW={**DEFAULT_STYLE,"fullscreen":False,"profiles":{}}
 DEFAULT_READING={"bottom":True,"message_id":0,"offset":0}
 
 def style(value):
     if not isinstance(value,dict):raise ValueError("Неверные настройки чата.")
     result={}
-    for key,allowed in (("theme",THEMES),("font",("small","normal","large")),("width",("narrow","normal","wide")),("fontFamily",FAMILIES),("sceneFont",FAMILIES)):
+    for key,allowed in (("theme",THEMES),("font",("small","normal","large")),("width",("narrow","normal","wide")),("fontFamily",FAMILIES),("sceneFont",FAMILIES),("background",BACKGROUNDS)):
         item=value.get(key,DEFAULT_STYLE[key])
         if item not in allowed:raise ValueError("Неверная настройка чата.")
         result[key]=item

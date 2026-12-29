@@ -610,6 +610,7 @@ def make_handler(app):
                 return self.respond(200,body.encode(),"text/html; charset=utf-8")
             static={"/style.css":("style.css","text/css; charset=utf-8"),
                     "/app.js":("app.js","text/javascript; charset=utf-8"),
+                    "/chat-palace.svg":("chat-palace.svg","image/svg+xml"),
                     "/empress.webp":("empress.webp","image/webp"),
                     "/empress-balanced.webp":("empress-balanced.webp","image/webp")}
             static.update(avatar_catalog.STATIC)
