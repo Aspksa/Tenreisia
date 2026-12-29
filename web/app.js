@@ -733,10 +733,10 @@ function clearLive(){
   renderLive();
 }
 function setLive(request){
-  const same=liveRequest?.id===request.id;
+  const same=liveRequest?.id===request.id,firstText=!liveRequest?.answer&&!!request.answer;
   if(!same)clearLive();
   liveRequest=request;
-  if(!same||request.state!=="pending"){
+  if(!same||firstText||request.state!=="pending"){
     if(liveFrame){cancelAnimationFrame(liveFrame);liveFrame=0;}
     renderLive();
   }else if(!liveFrame)liveFrame=requestAnimationFrame(()=>{liveFrame=0;renderLive();});
@@ -791,9 +791,10 @@ async function acceptStatus(r,id,epoch){
 async function watchEvents(id,epoch){
   if(!currentRequest(id,epoch))return;
   let reader=null,controller=new AbortController(),timer=null;
-  function deadline(){clearTimeout(timer);timer=setTimeout(()=>controller.abort(),22000);}
+  function deadline(ms=22000){clearTimeout(timer);timer=setTimeout(()=>controller.abort(),ms);}
   try{
-    deadline();
+    // The local stream must deliver its initial status promptly, even if the model thinks.
+    deadline(2000);
     const response=await fetch("/api/chat-events?request_id="+encodeURIComponent(id),{
       headers:{"X-Tenreisia":token},cache:"no-store",signal:controller.signal});
     if(!response.ok||!response.body)throw Error("Поток недоступен.");
